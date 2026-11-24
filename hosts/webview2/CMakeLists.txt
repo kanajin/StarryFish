@@ -26,7 +26,7 @@ foreach(target GbrowserWebView2 NativeSourceChecks UiThemePreview ProfileTransfe
   target_include_directories(${target} PRIVATE src ../../app/src .sdk/1.0.4258.31 "${GBROWSER_GENERATED_DIR}")
   target_link_libraries(${target} PRIVATE
     gbrowser_core
-    bcrypt shell32 ole32 oleaut32 user32 comctl32 version advapi32 shlwapi crypt32 winhttp windowsapp)
+    windowscodecs bcrypt shell32 ole32 oleaut32 user32 comctl32 version advapi32 shlwapi crypt32 winhttp windowsapp)
 endforeach()
 target_link_libraries(UiThemePreview PRIVATE gdiplus dwmapi)
 target_link_libraries(GbrowserWebView2 PRIVATE

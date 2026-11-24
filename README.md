@@ -4,6 +4,8 @@
 
 [再开发交接目录](handover/README.md) · [给其他 AI 的接手说明](handover/AI_START_HERE.md)
 
+Windows 源码版提供模型后台控制。在「菜单 → 功能」中启用后，模型可读取 1504 × 1980 标准画布，在主游戏窗内点击、长按或刷新。其他应用可继续使用系统鼠标和键盘。[Python SDK 与接入示例](sdk/model-input/README.md)
+
 在线阅读使用 GitHub HTML Preview；fork 后请将预览链接中的仓库地址改为自己的地址。维护者目前不计划继续积极开发，后续本地修改也不保证上传。
 
 <p align="center"><img src="assets/starryfish.png" width="160" alt="StarryFish 蓝色小鱼"></p>

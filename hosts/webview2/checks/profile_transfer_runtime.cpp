@@ -3,6 +3,10 @@
 #include "character_shortcuts.h"
 #include "proxy_preference.h"
 #include "core.h"
+#include "model_pointer.h"
+#include "model_canvas.h"
+#include <shlwapi.h>
+#include <commctrl.h>
 #include <WebView2EnvironmentOptions.h>
 #include <fstream>
 #include <iostream>
@@ -113,11 +117,103 @@ struct Runtime {
     Pump([&] { return ready; }); std::cout << "STEP transfer callback " << importing << " success " << success << "\n" << std::flush; if (!success) std::wcerr << transfer.Failure() << L"\n"; Require(success); return output;
   }
 };
+
+// Exercise the product pointer on a local WebView behind an opaque sibling.
+// The companion model-side check reads real WGC frames and drives the requests.
+struct PointerFixture {
+  ModelPointer pointer;
+  Runtime& runtime;
+  ComPtr<ICoreWebView2Controller> helper;
+  ComPtr<ICoreWebView2> panel;
+  std::array<model::Viewport,2> fixed;
+  std::shared_ptr<model::Frame> frame;
+  bool done = false;
+  unsigned epoch = 1;
+  static LRESULT CALLBACK Messages(HWND window, UINT msg, WPARAM arg, LPARAM value, UINT_PTR, DWORD_PTR ref) {
+    auto& test = *reinterpret_cast<PointerFixture*>(ref);
+    if (msg == WM_TIMER && arg == kModelReleaseTimer) { test.pointer.Release(); return 0; }
+    if (msg == WM_CLOSE) { test.done = true; return 0; }
+    if (msg != ModelMessage()) return DefSubclassProc(window, msg, arg, value);
+    if (!arg) return IsIconic(window) ? 0 : test.epoch;
+    if (arg == 1) return test.pointer.Status(static_cast<WPARAM>(value));
+    const auto bits = static_cast<UINT_PTR>(value);
+    if (test.epoch != bits >> 32 || test.pointer.Busy()) return 0;
+    if (arg == model::Capture) {
+      test.frame = model::Frame::Open(static_cast<unsigned>(bits));
+      if (!test.frame) return 0;
+      test.frame->Start(test.runtime.core.Get(),test.panel.Get(),[]{return true;});
+      return 1;
+    }
+    if (arg == 2) { ++test.epoch; return SUCCEEDED(test.runtime.core->Reload()); }
+    double x = 0, y = 0;
+    if (arg > 2003 || !model::GamePoint({LOWORD(bits),HIWORD(bits)},x,y)) return 0;
+    return test.pointer.Start(window,test.runtime.core.Get(),x,y,static_cast<UINT>(arg-3));
+  }
+  explicit PointerFixture(Runtime& rt) : runtime(rt) {}
+  void Run(const std::filesystem::path& root) {
+    const auto window = runtime.window;
+    Require(SetWindowSubclass(window, Messages, 1, reinterpret_cast<DWORD_PTR>(this)) != 0);
+    const auto page = root / L"pointer.html";
+    { std::ofstream out(page);
+      out << R"PAGE(<!doctype html><style>html {background:#c02030} @media(max-width:500px){html{background:black}}</style>
+<script>
+let pressed;
+onpointerdown = e => { pressed = performance.now(); };
+onpointerup = e => {
+  if (Math.abs(e.clientX*devicePixelRatio-135)>2 || Math.abs(e.clientY*devicePixelRatio-94)>2) return;
+  document.documentElement.style.background = performance.now()-pressed >= 270 ? '#2040c0' : '#20c040';
+};
+</script>)PAGE"; }
+    bool created = false; HRESULT result = E_FAIL;
+    Check(runtime.environment->CreateCoreWebView2Controller(window, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+      [&](HRESULT hr, ICoreWebView2Controller* v) -> HRESULT {result=hr; helper=v; created=true;return S_OK;}).Get()));
+    Pump([&]{return created;}); Check(result); Check(helper->get_CoreWebView2(&panel));
+    // Start from two distinct device scale factors and user zoom levels.
+    ComPtr<ICoreWebView2Controller3> primary_scale, helper_scale;
+    Check(runtime.controller.As(&primary_scale)); Check(helper.As(&helper_scale));
+    for (auto* c : {primary_scale.Get(),helper_scale.Get()}) Check(c->put_ShouldDetectMonitorScaleChanges(FALSE));
+    Check(primary_scale->put_RasterizationScale(1)); Check(helper_scale->put_RasterizationScale(2));
+    Check(primary_scale->put_ZoomFactor(1.25)); Check(helper_scale->put_ZoomFactor(0.8));
+    Require(fixed[0].Enable(runtime.controller.Get(),model::Planes[0].bounds));
+    Require(fixed[1].Enable(helper.Get(),model::Planes[1].bounds));
+    Check(runtime.controller->put_IsVisible(TRUE)); Check(helper->put_IsVisible(TRUE));
+    HWND cover = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,L"STATIC",L"Model input test cover",
+        WS_POPUP | SS_BLACKRECT,20,20,700,500,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    Require(cover != nullptr);
+    SetWindowPos(cover,HWND_BOTTOM,20,20,700,500,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+    SetWindowPos(window,cover,20,20,320,260,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+    std::array<wchar_t,2048> uri{}; DWORD length=static_cast<DWORD>(uri.size());
+    Check(UrlCreateFromPathW(page.c_str(),uri.data(),&length,0));
+    Check(runtime.core->Navigate(uri.data()));
+    Check(panel->NavigateToString(L"<!doctype html><style>html{background:#9444dd}@media(min-width:450px){html{background:black}}</style>"));
+    std::cout << "MODEL_WINDOW " << reinterpret_cast<UINT_PTR>(window) << std::endl;
+    Pump([&] { return done; });
+    if (frame) frame->Fail();
+    fixed[0].Restore(); fixed[1].Restore();
+    double value = 0;
+    Check(primary_scale->get_RasterizationScale(&value)); Require(value == 1);
+    Check(helper_scale->get_RasterizationScale(&value)); Require(value == 2);
+    Check(primary_scale->get_ZoomFactor(&value)); Require(value == 1.25);
+    Check(helper_scale->get_ZoomFactor(&value)); Require(std::abs(value - 0.8) < 0.00001);
+    helper->Close();
+    RemoveWindowSubclass(window, Messages, 1);
+    DestroyWindow(cover);
+  }
+};
 }
 int wmain(int argc, wchar_t** argv) {
   try {
-    Require(argc == 2); winrt::init_apartment(winrt::apartment_type::single_threaded);
+    const bool model = argc == 3 && std::wstring(argv[2]) == L"model-input";
+    Require(model || argc == 2);
+    if (model) SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    winrt::init_apartment(winrt::apartment_type::single_threaded);
     const std::filesystem::path root(argv[1]); Require(std::filesystem::is_empty(root));
+    if (model) {
+      Runtime runtime(root / L"ModelInput");
+      PointerFixture fixture(runtime);
+      fixture.Run(root);
+      return 0;
+    }
     std::cout << "STEP build synthetic document\n" << std::flush;
     auto doc = Fixture();
     auto config = transfer::ConfigurationOnly(doc);

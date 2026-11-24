@@ -31,6 +31,8 @@
 #include "dual_transition.h"
 #include "callback_gate.h"
 #include "game_copy.h"
+#include "model_pointer.h"
+#include "model_canvas.h"
 #include "browser_history.h"
 #include "login_resume.h"
 #include "ui_theme.h"
@@ -71,7 +73,7 @@ constexpr int kLayout1 = 130, kLayout2 = 131, kReload = 134;
 constexpr int kCacheToggle = 135, kCacheInfo = 136, kCacheClear = 137;
 constexpr int kHideLoading = 138;
 constexpr int kCaptureStop = 139, kCaptureInfo = 140, kCaptureClear = 141;
-constexpr int kSkillCooldown = 142, kCharacterKeys = 143;
+constexpr int kSkillCooldown = 142, kCharacterKeys = 143, kModelInput = 144;
 constexpr UINT_PTR kCharacterTimer = 12;
 constexpr UINT kCacheResult = WM_APP + 10;
 constexpr UINT kProxyMenuReady = WM_APP + 11;
@@ -123,12 +125,13 @@ struct CachePending {
 };
 struct View {
   ComPtr<ICoreWebView2Controller> controller; ComPtr<ICoreWebView2> core;
-  std::optional<RECT> bounds;
+  std::optional<RECT> bounds, model_bounds;
   std::optional<bool> visible;
   std::optional<POINT> parent_position;
   // All host writes pass here; Configure resets caches for each new controller.
   // Failed setters never publish a cached success.
   void Bounds(RECT next) {
+    if (model_bounds) next = *model_bounds;
     if (!bounds || !EqualRect(&*bounds, &next)) { Check(controller->put_Bounds(next)); bounds = next; }
   }
   void Visible(bool next) {
@@ -615,6 +618,7 @@ class Host {
           Guard([&] {
             if (!CurrentView(index, generation)) return;
             if (character_busy_ && character_view_ == index) CancelCharacterSwitch();
+            if (index == 0) model_pointer_.Cancel();
             ++navigation_epochs_[index]; // Deferred bookmark opens cannot outlive their document.
             if (index == 2) {
               controller_ready_ = false;
@@ -2780,7 +2784,7 @@ class Host {
       return;
     }
     const auto zoom_index = in_left ? kLeftGame : active_;
-    if (!views_[zoom_index].core) return;
+    if (!views_[zoom_index].core || (model_enabled_ && zoom_index == 0)) return;
     auto& view = views_[zoom_index];
     double value = 1; Check(view.controller->get_ZoomFactor(&value));
     if (action == Shortcut::ZoomIn) value = (std::min)(2.0, value * 1.1);
@@ -2917,6 +2921,79 @@ class Host {
       profile_dialog_->Open(window_);
     } catch (...) { Notice(L"资料窗口未打开；现有资料和代理保留"); }
   }
+  // Compare the document and coordinate transform between observation and action.
+  // Only the fixed primary game view accepts model input.
+  unsigned ModelFrame() {
+    using namespace gbrowser::webview;
+    if (!model_enabled_ || !BrowsingAvailable() || !IsWindowEnabled(window_) || IsIconic(window_) ||
+        !IsWindowVisible(window_) || active_ != 0 || transfer_busy_ || login_window_ || login_pending_ ||
+        panes_.dual || panes_.tarou_detached || !panes_.tarou || !bound_tarou_ || !views_[0].visible.value_or(false) || !views_[1].visible.value_or(false) ||
+        !model_views_[0].Ready(model::Planes[0].bounds) || !model_views_[1].Ready(model::Planes[1].bounds)) return 0;
+    auto source = GameSource(0);
+    if (!CopyableGameUrl(source) || !bound_tarou_->AllowsPage(WideToUtf8(GameSource(1)))) return 0;
+    if (source != model_source_ || navigation_epochs_[0] != model_navigation_ ||
+        navigation_epochs_[1] != model_helper_navigation_) {
+      ++model_epoch_;
+      model_source_ = std::move(source);
+      model_navigation_ = navigation_epochs_[0];
+      model_helper_navigation_ = navigation_epochs_[1];
+    }
+    return model_epoch_;
+  }
+  void SetModelMode(bool enable) {
+    using namespace gbrowser::webview;
+    ++model_epoch_;
+    model_pointer_.Cancel();
+    if (model_capture_) { model_capture_->Fail(); model_capture_.reset(); }
+    model_enabled_ = false;
+    if (enable && (!panes_.tarou || panes_.tarou_detached || panes_.dual || active_ != 0)) {
+      Notice(L"请打开主游戏页并停靠太郎面板，关闭双游戏窗后启用模型模式"); return;
+    }
+    bool success = enable;
+    for (size_t i=0; i<2; ++i) {
+      views_[i].model_bounds.reset();
+      if (success && model_views_[i].Enable(views_[i].controller.Get(), model::Planes[i].bounds))
+        views_[i].model_bounds = model::Planes[i].bounds;
+      else success = false;
+    }
+    if (!success) {
+      for (size_t i=0; i<2; ++i) {
+        model_views_[i].Restore();
+        views_[i].model_bounds.reset();
+      }
+    }
+    model_enabled_ = success;
+    views_[0].bounds.reset(); views_[1].bounds.reset();
+    Layout();
+    if (enable && !success) Notice(L"未能设置标准模型视口");
+  }
+  LRESULT ModelInput(WPARAM command, LPARAM payload) {
+    using namespace gbrowser::webview;
+    if (command == 1) return model_pointer_.Status(static_cast<WPARAM>(payload));
+    const auto epoch = ModelFrame();
+    if (command == 0) return epoch;
+    const auto bits = static_cast<UINT_PTR>(payload);
+    if (!epoch || epoch != (bits >> 32) || model_pointer_.Busy()) return 0;
+    if (command == model::Capture) {
+      if (model_capture_ && !model_capture_->Done()) {
+        if (GetTickCount64()-model_capture_started_ < 5000) return 0;
+        model_capture_->Fail();
+      }
+      model_capture_ = model::Frame::Open(static_cast<unsigned>(bits));
+      if (!model_capture_) return 0;
+      model_capture_started_ = GetTickCount64();
+      const auto gate = callbacks_.Track();
+      model_capture_->Start(views_[0].core.Get(),views_[1].core.Get(),
+          [this,gate,epoch] { return gate.Active() && ModelFrame() == epoch; });
+      return 1;
+    }
+    if (command == 2) return SUCCEEDED(views_[0].core->Reload());
+    if (command < 3 || command > 2003) return 0;
+    double x = 0, y = 0;
+    if (!model::GamePoint({LOWORD(bits),HIWORD(bits)},x,y)) return 0;
+    model_gesture_epoch_ = epoch;
+    return model_pointer_.Start(window_,views_[0].core.Get(),x,y,static_cast<UINT>(command-3));
+  }
   void Action(int id) {
     if (closing_ || transfer_busy_) return;
     if (id == kCharacterKeys) {
@@ -3051,6 +3128,7 @@ class Host {
       HMENU features = CreatePopupMenu();
       if (!features) { DestroyMenu(menu); throw std::runtime_error("无法创建功能菜单"); }
       const UINT available = failed_ || loaded_ != 4 ? MF_GRAYED : 0;
+      AppendMenuW(features, MF_STRING | available | (model_enabled_ ? MF_CHECKED : 0), kModelInput, L"允许模型后台操作主游戏窗");
       AppendMenuW(features, MF_STRING | available | (skill_enabled_ ? MF_CHECKED : 0), kSkillCooldown, L"技能 CD 悬浮条");
       AppendMenuW(features, MF_SEPARATOR, 0, nullptr);
       AppendMenuW(features, MF_STRING | available, kMoba, panes_.moba_visible ? L"关闭左侧moba栏" : L"开启左侧moba栏");
@@ -3081,6 +3159,10 @@ class Host {
       DestroyMenu(menu); if (selected) Action(selected); return;
     }
     if (failed_ || loaded_ != 4) { Notice(L"当前操作尚不可用，请等待准备完成；若已停止运行，请正常关闭后重开"); return; }
+    if (id == kModelInput) {
+      SetModelMode(!model_enabled_);
+      return;
+    }
     if (id == kHideLoading) {
       if (!loading_display_file_) { Notice(L"加载画面设置文件不可用，请保留原文件；当前显示保持不变"); return; }
       try { loading_display_file_->Save(gbrowser::webview::EncodeHiddenLoading(!hide_loading_)); }
@@ -3198,6 +3280,10 @@ class Host {
     character_enabled_ = false;
     timings_.Mark("normal-close-requested");
     CancelSplit(); SaveLayout(true); SaveTarouPlacement(); SavePanes();
+    model_enabled_ = false;
+    if (model_capture_) model_capture_->Fail();
+    for (auto& viewport : model_views_) viewport.Restore();
+    model_pointer_.Cancel();
     closing_ = true; cache_stopping_ = true; // Block reentrant Drain until setup completes.
     callbacks_.Cancel(); // Renderer results are optional; do not wait for page JS.
     ShowWindow(window_, SW_HIDE);
@@ -3539,6 +3625,9 @@ class Host {
     if (!host) return DefWindowProcW(window, message, wparam, lparam);
     wchar_t class_name[64]{}; GetClassNameW(window, class_name, 64);
     const bool main_frame = wcscmp(class_name, L"GbrowserWebView2Candidate") == 0;
+    if (main_frame && message && message == gbrowser::webview::ModelMessage()) {
+      try { return host->ModelInput(wparam, lparam); } catch (...) { return 0; }
+    }
     if (main_frame && message == WM_NCCALCSIZE) {
       MONITORINFO monitor{sizeof(monitor)};
       const bool zoomed = IsZoomed(window) && GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor);
@@ -3770,6 +3859,14 @@ class Host {
     }
     if (message == WM_TIMER) {
       if (wparam == 14) { KillTimer(window, 14); if (host->profile_transfer_) host->profile_transfer_->Cancel(); return 0; }
+      if (wparam == gbrowser::webview::kModelReleaseTimer) {
+        const auto observed = host->model_gesture_epoch_;
+        try {
+          if (observed && host->ModelFrame() == observed) host->model_pointer_.Release();
+          else host->model_pointer_.Cancel();
+        } catch (...) { host->model_pointer_.Cancel(); }
+        return 0;
+      }
       if (wparam == kShutdownTimer) host->Drain();
       if (wparam == kCharacterTimer) host->PollCharacterSwitch();
       if (wparam == 9) host->CaptureTick();
@@ -3799,6 +3896,14 @@ class Host {
     return DefWindowProcW(window, message, wparam, lparam);
   }
   gbrowser::webview::CallbackGate callbacks_, lifecycle_callbacks_;
+  gbrowser::webview::ModelPointer model_pointer_;
+  bool model_enabled_ = false;
+  unsigned model_epoch_ = 0, model_gesture_epoch_ = 0;
+  uint64_t model_navigation_ = 0, model_helper_navigation_ = 0;
+  ULONGLONG model_capture_started_ = 0;
+  std::array<gbrowser::webview::model::Viewport,2> model_views_;
+  std::shared_ptr<gbrowser::webview::model::Frame> model_capture_;
+  std::wstring model_source_;
   bool draining_ = false, layout_applying_ = false;
   RunMode mode_;
   const wchar_t*& phase_;
