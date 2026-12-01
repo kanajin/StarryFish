@@ -1,4 +1,5 @@
 #include "profile_stage.h"
+#include "staged_profile_path.h"
 #include "core.h"
 #include <windows.h>
 #include <algorithm>
@@ -18,33 +19,6 @@ struct File {
   File(const File&) = delete;
   File& operator=(const File&) = delete;
 };
-std::string Relative(std::string path) {
-  Require(!path.empty() && path.size() <= 200, "Invalid staged profile path length");
-  for (auto& c : path) {
-    Require((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '/',
-        "Unsupported staged profile path character");
-    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-  }
-  size_t begin = 0;
-  unsigned depth = 0;
-  do {
-    const auto end = path.find('/', begin);
-    const auto part = path.substr(begin, end == std::string::npos ? end : end - begin);
-    Require(!part.empty() && part.size() <= 64 && part != "." && part != ".." &&
-        part.back() != '.' && ++depth <= 8, "Invalid staged profile path component");
-    const auto stem = part.substr(0, part.find('.'));
-    const bool device = stem == "con" || stem == "prn" || stem == "aux" || stem == "nul" ||
-        (stem.size() == 4 && (stem.substr(0, 3) == "com" || stem.substr(0, 3) == "lpt") &&
-         stem[3] >= '1' && stem[3] <= '9');
-    Require(!device, "Staged profile device path rejected");
-    if (end == std::string::npos) break;
-    begin = end + 1;
-  } while (true);
-  Require(path != "name.txt" && path.rfind("name.txt/", 0) != 0,
-          "Staged profile metadata is reserved");
-  return path;
-}
 void Regular(HANDLE handle) {
   BY_HANDLE_FILE_INFORMATION info{};
   Require(GetFileType(handle) == FILE_TYPE_DISK && GetFileInformationByHandle(handle, &info) &&
@@ -76,10 +50,12 @@ SensitiveBytes ReadFileBytes(const fs::path& path, size_t limit = kBackupPayload
 }
 }  // namespace
 
+NewProfileStage::NewProfileStage(fs::path root) : root_(std::move(root)) {}
+
 void NewProfileStage::Write(const std::string& relative, const SensitiveBytes& data) {
   try {
     Require(!failed_ && !sealed_, "Staged profile is stopped or sealed");
-    const auto name = Relative(relative);
+    const auto name = StagedProfileRelative(relative);
     Require(entries_.size() < 512 && data.bytes().size() <= kBackupPayloadLimit - total_,
             "Staged profile exceeds file or byte limit");
     Require(std::none_of(entries_.begin(), entries_.end(), [&](const Entry& entry) { return entry.path == name; }),
@@ -111,7 +87,7 @@ void NewProfileStage::Write(const std::string& relative, const SensitiveBytes& d
 SensitiveBytes NewProfileStage::Read(const std::string& relative) const {
   try {
     Require(!failed_, "Staged profile is stopped");
-    const auto name = Relative(relative);
+    const auto name = StagedProfileRelative(relative);
     const auto found = std::find_if(entries_.begin(), entries_.end(), [&](const Entry& entry) { return entry.path == name; });
     Require(found != entries_.end(), "Staged profile file was not prepared through this capability");
     auto actual = ReadFileBytes(root_ / Utf8ToWide(name));

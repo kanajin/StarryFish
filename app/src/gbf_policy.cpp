@@ -1,11 +1,11 @@
 #include "gbf_policy.h"
-#include "core.h"
-#include "extension_page.h"
+#include "gbf_policy_rules.h"
+#include <stdexcept>
 #include <algorithm>
 #include <string_view>
 
 namespace gbrowser {
-namespace {
+namespace policy_detail {
 std::string_view HttpsHost(const std::string& url) {
   // No credentials, alternate ports, IP destinations or parser ambiguity.
   // CEF supplies canonical URLs; an origin supplied as initiator has no slash.
@@ -49,6 +49,18 @@ bool NamespacePath(std::string_view path, std::string_view prefix) {
         c == '/' || c == '.' || c == '_' || c == '-';
   });
 }
+bool LoginThemeAsset(std::string_view path) {
+  if (path == "/static/css/pc/theme/grbl.min.css" || path == "/static/img/pc/theme/grbl/bg.jpg" ||
+      path == "/static/img/common/icon_loading.gif" || path == "/static/img/pc/common/select_btn.gif") return true;
+  constexpr std::string_view sprite = "/static/img/pc/sprite/base-s";
+  if (path.size() != sprite.size() + 10 + 4 || path.substr(0, sprite.size()) != sprite ||
+      path.substr(path.size() - 4) != ".png") return false;
+  const auto hash = path.substr(sprite.size(), 10);
+  return std::all_of(hash.begin(), hash.end(), [](char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+  });
+}
+constexpr char kCaptchaBadgeLogo[] = "https://www.gstatic.com/recaptcha/api2/logo_48.png";
 bool CaptchaHost(std::string_view host) {
   return host == "www.google.com" || host == "recaptcha.google.com";
 }
@@ -58,13 +70,15 @@ bool CaptchaFrame(const std::string& url) {
   return path == "/recaptcha/api2/anchor" || path == "/recaptcha/api2/bframe" ||
       path == "/recaptcha/api2/aframe";
 }
-bool CaptchaScope(const GbfFrameScope& scope) {
+bool CaptchaScope(const GbfFrameScope& scope, bool navigation) {
   if (!scope.complete || !scope.count || scope.count > scope.urls.size() ||
       scope.subframe != (scope.count > 1) ||
       !IsGbfPageUrl(scope.urls[scope.count - 1])) return false;
   bool mobage = false;
   for (size_t i = 0; i < scope.count; ++i) {
     const auto& url = scope.urls[i];
+    // CEF reports an empty URL for a new child before its first navigation commits.
+    if (navigation && i == 0 && scope.subframe && url.empty()) continue;
     const auto host = HttpsHost(url);
     if (host == "connect.mobage.jp") mobage = true;
     else if (!Game(host) && !Login(host) && !CaptchaFrame(url) && url != "about:blank") return false;
@@ -277,27 +291,8 @@ bool TarouIconData(const std::string& url, const std::string& method) {
     names.remove_prefix(split + separator);
   }
 }
-bool DiagnosticWebRequest(const std::string& url, const std::string& method,
-    const std::string& initiator, bool navigation, const GbfFrameScope& scope) {
-  if (!IsBrowserNetworkUrl(url) || method.empty() || method.size() > 32 ||
-      !std::all_of(method.begin(), method.end(), [](char c) { return c >= 'A' && c <= 'Z'; }) ||
-      initiator.compare(0, 19, "chrome-extension://") == 0) return false;
-  // Workers without a CefFrame need an ordinary web initiator. An opaque
-  // request gains no capability without a live complete browser-frame chain.
-  if (!scope.count) return IsBrowserNetworkUrl(initiator);
-  if (!scope.complete || scope.count > scope.urls.size() || scope.subframe != (scope.count > 1)) return false;
-  for (size_t i = 0; i < scope.count; ++i) {
-    const auto& current = scope.urls[i];
-    if (IsBrowserNetworkUrl(current)) continue;
-    // A fresh normal page/child may not yet have its target URL. This cannot
-    // make a Chrome/extension/probe parent or an unbound resource ordinary.
-    if (i == 0 && navigation && method == "GET" &&
-        (current.empty() || current == "about:blank" || current == GbfPreparationUrl() || current == DevelopmentHomeUrl())) continue;
-    return false;
-  }
-  return true;
 }
-}
+using namespace policy_detail;
 const char* RunModeSwitch(RunMode mode) {
   switch (mode) {
     case RunMode::Offline: return "validation-offline";
@@ -353,6 +348,11 @@ bool IsGbfResourceUrl(const std::string& url, const std::string& method,
   if (download || (method != "GET" && method != "POST" && method != "HEAD" && method != "OPTIONS")) return false;
   if (navigation) return IsGbfPageUrl(url);
   const auto source = HttpsHost(initiator), destination = HttpsHost(url);
+  if (destination == "cdn-widget.mobage.jp") {
+    return (method == "GET" || method == "HEAD") &&
+        (initiator == "https://connect.mobage.jp" || initiator == "https://connect.mobage.jp/") &&
+        LoginThemeAsset(UrlPath(url));
+  }
   // API POST and preflight OPTIONS remain subject to Chromium CORS/CSP. No
   // opaque/local/extension initiator obtains network access through this rule.
   return (Game(source) || Login(source) || Asset(source)) &&
@@ -364,15 +364,26 @@ bool IsGbfCaptchaUrl(const std::string& url) {
   // these namespaces; no general Google navigation, login or tenant wildcard.
   if (host == "www.google.com" && path == "/recaptcha/api.js") return true;
   if (CaptchaHost(host)) return NamespacePath(path, "/recaptcha/api2/");
-  return host == "www.gstatic.com" && NamespacePath(path, "/recaptcha/releases/");
+  return url == kCaptchaBadgeLogo || (host == "www.gstatic.com" && NamespacePath(path, "/recaptcha/releases/"));
 }
 bool IsGbfCaptchaFrameNavigation(const std::string& url, const GbfFrameScope& scope) {
-  return scope.subframe && CaptchaScope(scope) && CaptchaFrame(url);
+  return scope.subframe && CaptchaScope(scope, true) && CaptchaFrame(url);
 }
 bool IsGbfCaptchaRequest(const std::string& url, const std::string& method,
     const std::string& initiator, bool navigation, bool download, const GbfFrameScope& scope) {
-  if (download || !IsGbfCaptchaUrl(url) || !CaptchaScope(scope) || !CaptchaSource(initiator, navigation, scope)) return false;
-  if (navigation) return method == "GET" && IsGbfCaptchaFrameNavigation(url, scope);
+  if (download || !IsGbfCaptchaUrl(url)) return false;
+  if (navigation) {
+    if (method != "GET" || !IsGbfCaptchaFrameNavigation(url, scope)) return false;
+    // A first child navigation can arrive with a serialized null initiator in CEF.
+    // Only its verified immediate parent may open one of the fixed widget documents.
+    if (initiator == "null") {
+      return (scope.urls[0].empty() || scope.urls[0] == "about:blank") &&
+          (HttpsHost(scope.urls[1]) == "connect.mobage.jp" || CaptchaFrame(scope.urls[1]));
+    }
+    return CaptchaSource(initiator, true, scope);
+  }
+  if (!CaptchaScope(scope, false) || !CaptchaSource(initiator, false, scope)) return false;
+  if (url == kCaptchaBadgeLogo && !(scope.subframe && CaptchaFrame(scope.urls[0]))) return false;
   if (HttpsHost(url) == "www.gstatic.com" || UrlPath(url) == "/recaptcha/api.js")
     return method == "GET" || method == "HEAD";
   return method == "GET" || method == "HEAD" || method == "POST" || method == "OPTIONS";
@@ -444,156 +455,5 @@ const char* GbfDiagnosticRoute(const std::string& path) {
   if (path == "/connect/1.0/error") return "SDK_ERROR";
   if (path == "/error") return "ERROR";
   return "OTHER";
-}
-namespace {
-enum class HelperRole { None, Tarou, Arcarum };
-HelperRole FixedHelperRole(const ExtensionPage& page) {
-  const auto& url = page.url();
-  const auto offset = url.find('/', 19);
-  if (page.target() || offset == std::string::npos) return HelperRole::None;
-  const auto entry = std::string_view(url).substr(offset);
-  if (entry == "/src/views/sidePanel/main.html") return HelperRole::Tarou;
-  if (entry == "/src/panel/index.html") return HelperRole::Arcarum;
-  return HelperRole::None;
-}
-}
-ContextResourcePolicy::ContextResourcePolicy(RunMode mode) : mode_(mode) {}
-void ContextResourcePolicy::Publish(std::vector<std::shared_ptr<const ExtensionPage>> checked) {
-  std::lock_guard<std::mutex> held(mutex_);
-  components_ = std::move(checked); published_ = true; ready_ = true; acgpower_confirmed_ = false;
-  login_popups_.clear();
-}
-bool ContextResourcePolicy::IncludeCheckedHelper(std::shared_ptr<const ExtensionPage> checked,
-    const std::string& profile, const std::filesystem::path& cache) {
-  if (!checked || !checked->MatchesProfile(profile, cache)) return false;
-  const auto role = FixedHelperRole(*checked);
-  if (role == HelperRole::None) return false;
-  std::lock_guard<std::mutex> held(mutex_);
-  if (!IsGbfMode(mode_) || !published_ || !ready_ || !acgpower_confirmed_) return false;
-  for (const auto& existing : components_) {
-    if (!existing->MatchesProfile(profile, cache)) return false;
-    if (existing->url() == checked->url()) return true;
-  }
-  // Assemble before committing: allocation failure keeps the previous policy.
-  // The UI rechecked unique enabled source selection; retaining an old role's
-  // origin here would let a stale source outlive that explicit user choice.
-  auto next = components_;
-  next.erase(std::remove_if(next.begin(), next.end(), [&](const auto& page) {
-    return FixedHelperRole(*page) == role;
-  }), next.end());
-  if (next.size() >= 8) return false;
-  next.push_back(std::move(checked));
-  components_.swap(next);
-  return true;
-}
-void ContextResourcePolicy::Suspend() {
-  std::lock_guard<std::mutex> held(mutex_); ready_ = false; login_popups_.clear();
-}
-void ContextResourcePolicy::Resume() {
-  std::lock_guard<std::mutex> held(mutex_); ready_ = published_;
-}
-void ContextResourcePolicy::AcgpowerConfirmed(bool confirmed) {
-  std::lock_guard<std::mutex> held(mutex_); acgpower_confirmed_ = confirmed && ready_ && published_;
-  if (!acgpower_confirmed_) login_popups_.clear();
-}
-bool ContextResourcePolicy::NetworkReady() const {
-  std::lock_guard<std::mutex> held(mutex_);
-  return IsGbfMode(mode_) && ready_ && acgpower_confirmed_;
-}
-bool ContextResourcePolicy::RegisterLoginPopup(int child, int opener, const std::string& source, const std::string& initial) {
-  std::lock_guard<std::mutex> held(mutex_);
-  if (!IsGbfMode(mode_) || !ready_ || !acgpower_confirmed_ || child <= 0 || opener <= 0 || child == opener ||
-      !IsGbfLoginBridgeStart(source, initial) || login_popups_.size() >= 64) return false;
-  return login_popups_.emplace(child, LoginPopup{opener, initial, {}, false,
-      std::chrono::steady_clock::now() + std::chrono::seconds(60)}).second;
-}
-bool ContextResourcePolicy::BeginLoginBridge(int child, const std::string& source, const std::string& target,
-    const std::string& method, int status, bool navigation, bool main, bool download) {
-  std::lock_guard<std::mutex> held(mutex_);
-  const auto found = login_popups_.find(child);
-  if (!IsGbfMode(mode_) || !ready_ || !acgpower_confirmed_ || found == login_popups_.end() ||
-      found->second.used || std::chrono::steady_clock::now() >= found->second.deadline ||
-      method != "GET" || status != 302 || !navigation || !main || download ||
-      HttpsHost(source) != "connect.mobage.jp" || UrlPath(source) != "/federated/login/mobage" ||
-      source.find('#') != std::string::npos || !IsGbfLoginBridgeUrl(target)) return false;
-  found->second.target = target;  // Copy first: allocation failure cannot grant authority.
-  found->second.used = true;
-  return true;
-}
-bool ContextResourcePolicy::AllowsLoginBridge(int child, const std::string& target, const std::string& method,
-    bool navigation, bool main, bool download) const {
-  std::lock_guard<std::mutex> held(mutex_);
-  const auto found = login_popups_.find(child);
-  return IsGbfMode(mode_) && ready_ && acgpower_confirmed_ && found != login_popups_.end() &&
-      found->second.used && !found->second.target.empty() && found->second.target == target &&
-      std::chrono::steady_clock::now() < found->second.deadline && method == "GET" && navigation && main && !download;
-}
-void ContextResourcePolicy::CompleteLoginBridge(int child, const std::string& source) {
-  std::lock_guard<std::mutex> held(mutex_);
-  const auto found = login_popups_.find(child);
-  if (found != login_popups_.end() && found->second.used && found->second.target == source) login_popups_.erase(found);
-}
-void ContextResourcePolicy::LoginNavigation(int browser, const std::string& url, bool redirect) {
-  std::lock_guard<std::mutex> held(mutex_);
-  for (auto it = login_popups_.begin(); it != login_popups_.end();) {
-    if (it->second.opener == browser || (it->first == browser && !redirect && it->second.initial != url))
-      it = login_popups_.erase(it);
-    else ++it;
-  }
-}
-void ContextResourcePolicy::ReleaseLoginBrowser(int browser) {
-  std::lock_guard<std::mutex> held(mutex_);
-  for (auto it = login_popups_.begin(); it != login_popups_.end();) {
-    if (it->first == browser || it->second.opener == browser) it = login_popups_.erase(it);
-    else ++it;
-  }
-}
-bool ContextResourcePolicy::Allows(const std::string& url, const std::string& method,
-    const std::string& initiator, bool navigation, bool download, const GbfFrameScope& scope) const {
-  if (IsOfflineResourceUrl(url, initiator, navigation, download)) return true;
-  if (!IsGbfMode(mode_) || download) return false;
-  if (url == GbfPreparationUrl()) return navigation && method == "GET";
-  std::lock_guard<std::mutex> held(mutex_);
-  if (!ready_) return false;
-  // User-requested, explicit opt-in diagnostic capability. The normal fixed
-  // mode still uses the narrow rules below. Never grant download/protocol,
-  // extension-document or synthetic-probe access through this web branch.
-  if (OpenNetworkDiagnostic() && acgpower_confirmed_ &&
-      DiagnosticWebRequest(url, method, initiator, navigation, scope)) return true;
-  // The fixed SDK resources own a narrower frame capability than the general
-  // asset rule. A rejected SDK request must not fall back to that broader rule.
-  if (IsGbfLoginSupportUrl(url)) return acgpower_confirmed_ &&
-      IsGbfLoginSupportRequest(url, method, initiator, navigation, download, scope);
-  if (acgpower_confirmed_ && IsGbfResourceUrl(url, method, initiator, navigation, download)) return true;
-  if (acgpower_confirmed_ && IsGbfCaptchaRequest(url, method, initiator, navigation, download, scope)) return true;
-  if (navigation) return false;  // Controller pages need their own exact capability.
-  for (const auto& component : components_) {
-    const auto origin = component->url().substr(0, component->url().find('/', 19));
-    const auto role = FixedHelperRole(*component);
-    const bool tarou = role == HelperRole::Tarou;
-    const bool arcarum = role == HelperRole::Arcarum;
-    // The original manifests expose precisely these two injection scripts to
-    // game pages. Other extension assets stay private to their own origin;
-    // Chromium still enforces registration, host permissions, WAR and CSP.
-    const auto injection = tarou ? origin + "/inject.js" : origin + "/src/content/inject.js";
-    // Both original content scripts append their own exact extensionId. Do
-    // not accept arbitrary query parameters or another component's identity.
-    const bool game_injection = (tarou || arcarum) && Game(HttpsHost(initiator)) &&
-        (url == injection || url == injection + "?extensionId=" + origin.substr(19));
-    if (component->AllowsAsset(url) && method == "GET" && (initiator == origin || game_injection)) return true;
-    // Neither game helper needs to write login endpoints. ZeroOmega has no
-    // game network capability through the application request policy.
-    const auto destination = HttpsHost(url);
-    if (acgpower_confirmed_ && (tarou || arcarum) && initiator == origin &&
-        (method == "GET" || method == "HEAD") &&
-        (Game(destination) || destination == "prd-game-a-granbluefantasy.akamaized.net")) return true;
-    if (acgpower_confirmed_ && tarou && initiator == origin && TarouCloudApi(url, method)) return true;
-    if (acgpower_confirmed_ && tarou && initiator == origin && TarouIconData(url, method)) return true;
-    // Only the pinned original ZeroOmega options origin may fetch this PAC.
-    // This is not general loopback access and does not parse/execute PAC here.
-    if (initiator == origin && component->url() == origin + "/options.html" &&
-        method == "GET" && url == "http://127.0.0.1:8123/proxy.pac") return true;
-  }
-  return false;
 }
 }

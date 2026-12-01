@@ -1,4 +1,5 @@
 #include "backup_restore.h"
+#include "profile_text.h"
 #include <algorithm>
 #include <stdexcept>
 
@@ -52,7 +53,7 @@ PreparedBackupImport PrepareBackupImport(const std::filesystem::path& source,
   return PreparedBackupImport(std::move(document), std::move(execution_plan));
 }
 
-Profile PreparedBackupImport::Publish(ProfileStore& store,
+Profile PreparedBackupImport::Publish(const BackupProfilePublisher& publisher,
     const std::vector<BackupRestoreAdapter>& trusted_adapters, const std::optional<std::wstring>& target_name) {
   if (consumed_) throw std::runtime_error("Backup import already consumed; a second publication is rejected");
   consumed_ = true;
@@ -60,6 +61,10 @@ Profile PreparedBackupImport::Publish(ProfileStore& store,
     BackupDocument& document;
     ~ErasePayload() { document.records.clear(); }
   } erase{document_};
+  const auto name = target_name ? *target_name : document_.name;
+  ValidateProfileName(name);
+  const auto publish = publisher;
+  if (!publish) throw std::runtime_error("Backup profile publisher is missing");
   // Own a stable copy: a callback updating the caller's registry must not
   // invalidate the selected implementations in this in-flight operation.
   // No callback/closure dependency survived the user's confirmation wait.
@@ -74,7 +79,7 @@ Profile PreparedBackupImport::Publish(ProfileStore& store,
     if (adapter.validate) adapter.validate(record.data, execution_plan.include_login());
     selected.push_back(&adapter);
   }
-  return store.CreatePrepared(target_name ? *target_name : document_.name, [&](NewProfileStage& stage) {
+  auto result = publish(name, [&](NewProfileStage& stage) {
     for (size_t i = 0; i < document_.records.size(); ++i)
       selected[i]->prepare(document_.records[i].data, stage, execution_plan.include_login());
   }, [&](const NewProfileStage& stage) {
@@ -82,12 +87,8 @@ Profile PreparedBackupImport::Publish(ProfileStore& store,
       if (!selected[i]->verify(document_.records[i].data, stage, execution_plan.include_login())) return false;
     return true;
   });
-}
-
-Profile RestoreBackupAsNewProfile(ProfileStore& store, const std::filesystem::path& source,
-    const SensitiveBytes& password, const BackupPlan& trusted_plan,
-    const std::vector<BackupRestoreAdapter>& trusted_adapters) {
-  auto prepared = PrepareBackupImport(source, password, trusted_plan, trusted_adapters);
-  return prepared.Publish(store, trusted_adapters);
+  if (!IsProfileId(result.id) || result.name != name)
+    throw std::runtime_error("Backup publication result is inconsistent; retain the published evidence");
+  return result;
 }
 }  // namespace gbrowser

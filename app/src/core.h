@@ -1,6 +1,8 @@
 #pragma once
 #include "extension_page.h"
 #include "gbf_policy.h"
+#include "profile_text.h"
+#include "profile_model.h"
 #include <utility>
 
 #include <filesystem>
@@ -47,15 +49,11 @@ class PanelProportion {
   int anchor_ = 0, body_ = 0;
   bool dragging_ = false;
 };
-std::wstring Utf8ToWide(const std::string& text);
-std::string WideToUtf8(const std::wstring& text);
-void ValidateProfileName(const std::wstring& name);
 void RequireSafePath(const std::filesystem::path& path);
 // Conservative broker permission precheck; opens/closes root and existing
 // Cache/Network directories without changing ACLs or reading their contents.
 // Does not prove CEF capability grants, recursive access or storage readiness.
 void RequireProfileAclPreparation(const std::filesystem::path& path);
-bool IsProfileId(const std::string& id);
 // Full raw Windows command line. Main process only; not a CEF child policy.
 // Windows quoting may represent the token, but its decoded spelling is exact.
 bool IsOfflineMainCommandLine(std::wstring_view command_line);
@@ -256,7 +254,6 @@ class DataRootLock {
   void* handle_ = nullptr;
 };
 
-struct Profile { std::string id; std::wstring name; };
 // Captured from an owned profile before an asynchronous browser request.
 // Runtime identity/global observations must come from CEF, not this value.
 class ProfileContextBinding {

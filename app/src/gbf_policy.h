@@ -7,6 +7,7 @@
 #include <map>
 #include <chrono>
 #include <filesystem>
+#include "login_redirect_model.h"
 
 namespace gbrowser {
 class ExtensionPage;
@@ -92,9 +93,7 @@ struct ContextResourcePolicy {
   std::vector<std::shared_ptr<const ExtensionPage>> components_;
   struct LoginPopup {
     int opener = 0;
-    std::string initial, target;  // In memory only; never logged or persisted.
-    bool used = false;
-    std::chrono::steady_clock::time_point deadline;
+    LoginRedirect redirect;  // In memory only; never logged or persisted.
   };
   std::map<int, LoginPopup> login_popups_;
 };

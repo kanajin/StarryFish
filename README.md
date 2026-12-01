@@ -12,15 +12,17 @@ Windows 源码版提供模型后台控制。在「菜单 → 功能」中启用�
 
 # StarryFish
 
+**macOS 预览版（Apple Silicon）** 的下载、验证范围和构建方法见 [macOS 预览说明](hosts/macos/PREVIEW.md)。
+
 Fork 后的开发入口：[再开发交接](handover/README.md)。
 
-**面向《碧蓝幻想》（GBF）的 Windows 专用轻量浏览器。**
+**面向《碧蓝幻想》（GBF）的轻量浏览器。**
 
 > **本项目完全是 vibe coding 的产物。** 由维护者提出需求、体验并反馈，AI 编写和迭代代码、界面及构建流程，产品图标也由 AI 生成。已有自动检查和实际使用反馈，但不意味着没有缺陷，也不等同于专业安全审计。
 
-基于 Microsoft Edge WebView2，不自带完整 Chromium。将游戏、太郎、肉鸽地图及常用脚本集中到一个窗口，保留轻量的操作界面。
+Windows 版基于 Microsoft Edge WebView2，不自带完整 Chromium。将游戏、太郎、肉鸽地图及常用脚本集中到一个窗口，保留轻量的操作界面。
 
-## 下载与安装
+## Windows 版下载与安装
 
 v0.1.12 新增原生键盘快捷键和加密资料导出/导入；导入配置后需重新登录。另附 [WebView 快捷键 SDK 开发者预览](sdk/webview-hotkeys/README.md)，不含 Chrome/Iron 扩展。
 

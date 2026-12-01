@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "kind": "PUBLIC_EXTENSION_NAMESPACE_ONLY",
+  "extensions": {
+    "zeroomega": {
+      "public_key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA33kLOHJ4ykMchxlCrFmnl27/pqSsJYM88pT9OpHgaaI4GNpeD1rgaZ43dOyWes+Qcf5B5qt+VqHu0JYm5DmFDazl2J4TAfdRnZgCK4MA1rLL5ic9zEVl76nocbpzsWQR7/mB/DYixshYnVdd1yEjvedX3scNlS2mWXEEc1GEAO16N/J+iYa8DY4IQSzXcd8cPMn41RAHhIiDQooc5TYPjlK/aRXhFpX5WVdw2qP2RAHOoVai/kaNJxnZCjagp7uH7HL7/cGgKAnknQdH2zBBd38hBubEZeDResZyFttgMbWgduVKPk2UoN3H4shF+DyCz0vjIoZbjHk+mJ6gelBK7QIDAQAB",
+      "id": "dlabbimdejgkfleihagbfbbbignjhhog"
+    },
+    "Scripts": {
+      "public_key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAti/WH8GvD029bQG3vNOMbd5JpYB4huTmknbR5rbhry7bBRo0Ch/ZRWEtzOrPVXV+3/DyGGJkKOvZgT6iBBGjZ8QlBki0t9Jc3r6GY+4SvUw4HJrNC1H1G7rQqf+kjnaucBCuSWA7mNgU2RfmeS4y4ePbt505ouCwcP3KczNB+tmF5T43cnGJGGvGQ8ks9B/2U8LGWpQcVcUhm+/RNKlSVdEvPm47avP6J5dvg/kMREq2ijXRj44daq3YjgIYT+hrYcTKUb4Z7nfOhfykV8qII0W6ZxvW3nFWF80NzyPMfu2t2VDnUZjXX8pYUe1WDxrfTofyPCI0fGMXxDfAw0yaPQIDAQAB",
+      "id": "alcjbppljnfmkflhohofflhddiekpnid"
+    }
+  }
+}

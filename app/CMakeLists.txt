@@ -1,9 +1,12 @@
 add_library(gbrowser_core STATIC
   src/core.cpp
+  src/profile_name.cpp
   src/backup.cpp
+  src/backup_crypto_win.cpp
   src/backup_file.cpp
   src/backup_data.cpp
   src/backup_restore.cpp
+  src/backup_restore_win.cpp
   src/backup_capture.cpp
   src/storage_probe.cpp
   src/profile_stage.cpp
@@ -19,6 +22,7 @@ add_library(gbrowser_core STATIC
   src/tarou_pane.cpp
   src/file_digest.cpp
   src/gbf_policy.cpp
+  src/context_resource_policy.cpp
   src/application_layout.cpp)
 target_include_directories(gbrowser_core PUBLIC src PRIVATE "${CMAKE_BINARY_DIR}/generated")
 target_compile_features(gbrowser_core PUBLIC cxx_std_17)

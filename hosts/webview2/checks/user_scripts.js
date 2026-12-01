@@ -225,7 +225,7 @@ function worker(options = {}) {
   // Build output is part of the installer; this catches a missing/inert seed or
   // source copied under a name absent from the actual extension manifest.
   await check('generated extension includes referenced code and an invoked seed', () => {
-    const root = path.join(__dirname, '../.build/native/Release/Scripts');
+    const root = process.argv[2] ? path.resolve(process.argv[2]) : path.join(__dirname, '../.build/native/Release/Scripts');
     const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
     for (const name of [manifest.background.service_worker, 'request_policy.js',
       ...manifest.content_scripts.flatMap(group => group.js)]) assert.equal(fs.statSync(path.join(root, name)).isFile(), true);

@@ -1,11 +1,18 @@
 #pragma once
 #include "backup_data.h"
 #include "profile_stage.h"
-#include "core.h"
+#include "profile_model.h"
 #include <functional>
 #include <optional>
 
 namespace gbrowser {
+class ProfileStore;
+// Trusted synchronous host implementation: prepare/verify a fresh profile,
+// enforce stage integrity and publish without changing selection. Never obtain
+// this capability from a backup file, page or stored component declaration.
+using BackupProfilePublisher = std::function<Profile(const std::wstring&,
+    const std::function<void(NewProfileStage&)>&,
+    const std::function<bool(const NewProfileStage&)>&)>;
 // Retained FR05 import orchestration and single-use confirmation ownership.
 // Synthetic restoration tests do not prove real Chromium/extension migration.
 // Populate from trusted, verified code, never from a backup document. These
@@ -47,6 +54,9 @@ class PreparedBackupImport {
   // An explicit target name changes only the new profile's display metadata;
   // authenticated source declarations and payloads remain unchanged.
   Profile Publish(ProfileStore& store, const std::vector<BackupRestoreAdapter>& trusted_adapters,
+                  const std::optional<std::wstring>& target_name = std::nullopt);
+  Profile Publish(const BackupProfilePublisher& publisher,
+                  const std::vector<BackupRestoreAdapter>& trusted_adapters,
                   const std::optional<std::wstring>& target_name = std::nullopt);
  private:
   PreparedBackupImport(BackupDocument document, BackupPlan plan);
