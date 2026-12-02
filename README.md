@@ -22,7 +22,7 @@ Fork 后的开发入口：[再开发交接](handover/README.md)。
 
 ## 下载与安装
 
-v0.1.12 新增原生键盘快捷键和加密资料导出/导入；导入配置后需重新登录。另附 [WebView 快捷键 SDK 开发者预览](sdk/webview-hotkeys/README.md)，不含 Chrome/Iron 扩展。
+v0.1.13 支持在太郎面板更新太郎、在三点菜单更新 StarryFish，并可分别开关书签和汉化。使用 v0.1.12 或更早正式版的用户请先正常关闭浏览器，运行一次新版安装器。另附 [WebView 快捷键 SDK 开发者预览](sdk/webview-hotkeys/README.md)，不含 Chrome/Iron 扩展。
 
 在 [Releases](https://github.com/kanajin/StarryFish/releases/latest) 下载 **StarryFish-版本-windows-x64-setup.exe**，直接运行单个安装器，无需解压。
 
