@@ -1,5 +1,6 @@
 #include "directory_pin.h"
 #include "component_catalogue.h"
+#include "browser_update.h"
 #include "core.h"
 #include "launch_plan.h"
 #include "tab_slots.h"
@@ -12,6 +13,7 @@
 #include "proxy_preference.h"
 #include "proxy_profiles.h"
 #include "bookmark_navigation.h"
+#include "tarou_update_link.h"
 #include "convenience_layout.h"
 #include "game_copy.h"
 #include "browser_history.h"
@@ -47,6 +49,18 @@ int wmain(int argc, wchar_t** argv) {
     if (argc == 3 && std::wstring_view(argv[1]) == L"--catalogue") {
       const auto fixture = std::filesystem::path(argv[2]);
       gbrowser::webview::DirectoryPins pins; pins.Tree(fixture);
+      std::ifstream identity(fixture / L"valid" / L"updater-identity.bin", std::ios::binary);
+      std::vector<BYTE> update_bytes((std::istreambuf_iterator<char>(identity)), {});
+      Require(!update_bytes.empty() && update_bytes.size() < 4096, "missing managed updater identity");
+      const auto decode = [&](const std::filesystem::path& root) {
+        return gbrowser::webview::DecodeBrowserUpdateIdentity(root, update_bytes.data(), static_cast<DWORD>(update_bytes.size()));
+      };
+      Require(decode(fixture / L"valid") == std::string(64, 'a'), "managed/native updater identity mismatch");
+      bool rejected_root = false, rejected_bytes = false;
+      try { decode(fixture / L"wrong-root"); } catch (const std::exception&) { rejected_root = true; }
+      update_bytes[update_bytes.size() / 2] ^= 1;
+      try { decode(fixture / L"valid"); } catch (const std::exception&) { rejected_bytes = true; }
+      Require(rejected_root && rejected_bytes, "accepted other installation or altered updater identity");
       gbrowser::webview::ComponentCatalogue valid(fixture / L"valid");
       Require(valid.installed() && valid.entries()[1].files == 3 && valid.entries()[2].files == 3,
           "managed/native accepted catalogue decode mismatch");
@@ -114,6 +128,12 @@ int wmain(int argc, wchar_t** argv) {
     {
       using namespace gbrowser;
       using namespace gbrowser::webview;
+      const std::string releases = "https://github.com/Waaatanuki/Chrome-Extension-Tarou/releases/download/";
+      Require(TarouReleaseLink(releases + "3.7.1/Chrome-Extension-Tarou.v3.7.1.zip") &&
+          !TarouReleaseLink(releases + "3.7.1/Chrome-Extension-Tarou.v4.0.0.zip") &&
+          !TarouReleaseLink(releases + "3.7.1/Chrome-Extension-Tarou.v3.7.1.zip?other") &&
+          !TarouReleaseLink("https://example.com/3.7.1/Chrome-Extension-Tarou.v3.7.1.zip"),
+          "Only the original Tarou update drawer's fixed release link is an update gesture");
       ProxyInitialization probe(1, 3, 1, "doc", "profile", 100, ProxyAction::Acgpower);
       Require(ProxyFeedback(probe, true, true) == ProxyUiResult::Waiting, "pending probe reported failure");
       probe.Query("1:begin", 3, 1, "doc", "profile", 101);
@@ -163,7 +183,8 @@ int wmain(int argc, wchar_t** argv) {
           const int previous_address = (std::clamp)(toolbar.profile.x - UiPixels(142,dpi),UiPixels(100,dpi),UiPixels(236,dpi));
           Require(toolbar.address.width == MulDiv(previous_address,2,3), "layout1 address is not two-thirds of original width");
           const auto header = HeaderGeometry({20, 50, UiPixels(width, dpi), 300}, dpi);
-          Require(header.title.x + header.title.width <= header.pin.x &&
+          Require(header.update.width > 0 && header.title.x + header.title.width <= header.update.x &&
+              header.update.x + header.update.width <= header.pin.x &&
               header.pin.x + header.pin.width <= header.close.x,
               "Tarou title can overwrite action buttons");
         }

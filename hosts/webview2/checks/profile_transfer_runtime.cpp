@@ -55,14 +55,15 @@ struct Runtime {
   ComPtr<ICoreWebView2> core;
   std::vector<std::string> pages;
   HANDLE process = nullptr;
-  explicit Runtime(const std::filesystem::path& root, bool product = false) {
+  explicit Runtime(const std::filesystem::path& root, bool product = false, bool load_transfer_components = true) {
     std::cout << "STEP create isolated runtime\n" << std::flush;
     std::filesystem::create_directory(root);
     window = CreateWindowExW(0, L"STATIC", L"Synthetic profile transfer", WS_OVERLAPPED, 0, 0, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     Require(window != nullptr);
     auto options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>(); Check(options->put_AreBrowserExtensionsEnabled(TRUE));
     // No external navigation; background network disabled in this synthetic harness.
-    Check(options->put_AdditionalBrowserArguments(L"--disable-background-networking"));
+    Check(options->put_AdditionalBrowserArguments(load_transfer_components ? L"--disable-background-networking" :
+        L"--disable-background-networking --no-proxy-server --host-resolver-rules=\"MAP * ~NOTFOUND\""));
     bool ready = false; HRESULT result = E_FAIL;
     Check(CreateCoreWebView2EnvironmentWithOptions(nullptr, (root / L"Data").c_str(), options.Get(),
       Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([&](HRESULT hr, ICoreWebView2Environment* value) -> HRESULT {
@@ -79,6 +80,7 @@ struct Runtime {
     UINT pid = 0; Check(core->get_BrowserProcessId(&pid)); process = OpenProcess(SYNCHRONIZE, FALSE, pid); Require(process != nullptr);
     ComPtr<ICoreWebView2_13> v13; Check(core.As(&v13)); ComPtr<ICoreWebView2Profile> base; Check(v13->get_Profile(&base));
     ComPtr<ICoreWebView2Profile7> profile; Check(base.As(&profile));
+    if (!load_transfer_components) return;
     std::cout << "STEP install fixture extensions\n" << std::flush;
     for (int i = 0; i < 4; ++i) {
       auto extension = root / (L"Extension" + std::to_wstring(i));
@@ -117,6 +119,7 @@ struct Runtime {
     Pump([&] { return ready; }); std::cout << "STEP transfer callback " << importing << " success " << success << "\n" << std::flush; if (!success) std::wcerr << transfer.Failure() << L"\n"; Require(success); return output;
   }
 };
+#include "script_settings_runtime.h"
 
 // Exercise the product pointer on a local WebView behind an opaque sibling.
 // The companion model-side check reads real WGC frames and drives the requests.
@@ -204,10 +207,12 @@ onpointerup = e => {
 int wmain(int argc, wchar_t** argv) {
   try {
     const bool model = argc == 3 && std::wstring(argv[2]) == L"model-input";
-    Require(model || argc == 2);
+    const bool scripts = argc == 3 && std::wstring(argv[2]) == L"script-settings";
+    Require(model || scripts || argc == 2);
     if (model) SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     winrt::init_apartment(winrt::apartment_type::single_threaded);
     const std::filesystem::path root(argv[1]); Require(std::filesystem::is_empty(root));
+    if (scripts) { CheckScriptSettings(root); return 0; }
     if (model) {
       Runtime runtime(root / L"ModelInput");
       PointerFixture fixture(runtime);

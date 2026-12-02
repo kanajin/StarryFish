@@ -316,6 +316,7 @@ internal static class Installer {
 internal static class Program {
     [STAThread]
     static int Main(string[] args) {
+        if (args.Length > 0 && args[0] == "--browser-update") return BrowserUpdate.Run(args);
         // Keep exact CLI commands headless. Double-clicked installs retain a
         // readable result window; exact maintenance commands remain available.
         if (args.Length == 1 && args[0] == "--uninstall") return SetupWindow.Run((options, progress) => Integration.Uninstall(), true);
@@ -325,24 +326,33 @@ internal static class Program {
         string phase = "CHECK_PACKAGE";
         string destination = null;
         try {
-            Rules.Need(args.Length == 0 || (args.Length == 1 && (args[0] == "--inspect" || args[0] == "--no-launch" || args[0] == "--reload-helpers" || args[0] == "--upgrade")), "Use setup directly, exact --inspect, --no-launch, --reload-helpers or --upgrade");
+            bool boundUpgrade = args.Length == 4 && args[0] == "--upgrade";
+            Rules.Need(args.Length == 0 || boundUpgrade || (args.Length == 1 && (args[0] == "--inspect" || args[0] == "--no-launch" || args[0] == "--reload-helpers" || args[0] == "--upgrade")), "Use setup directly, exact --inspect, --no-launch, --reload-helpers or --upgrade");
+            if (boundUpgrade) Rules.Need(args[2] == SetupInputs.Version, "安装器版本与所选正式版不符。");
+            if (boundUpgrade) Rules.Need(Rules.Match(args[3], "[0-9a-f]{64}"), "发起更新的安装版本指纹无效。");
             var package = EmbeddedPackage.Open();
             if (args.Length == 1 && args[0] == "--reload-helpers") {
                 phase = "ACCEPT_MANUALLY_REPLACED_HELPERS"; Installer.Inspect(package);
+                TarouUpdate.RecoverPending(Installer.Destination());
                 ManualReload.Accept(Installer.Destination()); Integration.Capture(Installer.Destination()); return new SetupResult(0, "助手源树已核对，下一次启动使用正式接口加载。");
             }
             if (args.Length == 1 && args[0] == "--inspect") { Installer.Inspect(package); Console.WriteLine("PASS fixed setup inventory; no network/install/browser/profile performed"); return new SetupResult(0, "安装包文件核对完成；未安装或启动。"); }
             destination = options == null ? Installer.Destination() : SetupOptions.ValidateDestination(options.Destination);
             var registered = Integration.Registered();
+            if (boundUpgrade) {
+                destination = Paths.Local(args[1]);
+                Rules.Need(string.Equals(registered, destination, StringComparison.OrdinalIgnoreCase), "当前登记的安装位置已改变，停止升级。");
+            }
             Rules.Need(registered == null || registered.Equals(destination, StringComparison.OrdinalIgnoreCase), "已有其他位置的安装，请先卸载后再改变安装路径。");
             bool existing = File.Exists(Path.Combine(destination, ApplicationOwner.Name));
-            if (args.Length == 1 && args[0] == "--upgrade") Rules.Need(existing, "Product installation required for explicit upgrade");
+            if (boundUpgrade || (args.Length == 1 && args[0] == "--upgrade")) Rules.Need(existing, "Product installation required for explicit upgrade");
             phase = existing ? "EXPLICIT_APPLICATION_UPDATE" : "FIRST_INSTALL";
             if (progress != null) progress(existing ? "正在维护程序文件，保留助手和资料…" : "正在核对首次安装条件…");
             if (!existing) Rules.Need(options != null, "首次安装请直接打开安装器，先选择位置和游戏连接方式。");
-            if (existing) ApplicationUpdate.Apply(package, destination); else destination = Installer.Install(package, options, progress);
+            if (existing) ApplicationUpdate.Apply(package, destination, boundUpgrade ? args[3] : null);
+            else destination = Installer.Install(package, options, progress);
             phase = "REGISTER_APPLICATION"; Integration.Register(destination);
-            if (args.Length == 1) { Console.WriteLine("Installation maintenance complete; browser NOT_STARTED."); return new SetupResult(0, "程序文件已就绪；浏览器未启动。"); }
+            if (args.Length != 0) { Console.WriteLine("Installation maintenance complete; browser NOT_STARTED."); return new SetupResult(0, "程序文件已就绪；浏览器未启动。"); }
             if (options != null && !options.Launch) return new SetupResult(0, "安装完成，可按 Win+S 搜索 StarryFish。\r\n安装位置：" + destination + "\r\n在 Windows 已安装的应用中可卸载。");
             phase = "START_NATIVE_CANDIDATE";
             if (progress != null) progress("程序文件已就绪，正在启动 StarryFish…");

@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Text;
+using System.Threading;
 
 namespace Gbrowser.Setup {
 internal static class SetupChecks {
@@ -13,12 +15,12 @@ internal static class SetupChecks {
         bool failed = false; try { action(); } catch (InvalidDataException) { failed = true; } catch (IOException) { failed = true; } catch (EncoderFallbackException) { failed = true; } catch (System.Security.Cryptography.CryptographicException) { failed = true; }
         Rules.Need(failed, "Failed rejection: " + name); ++passed;
     }
-    static byte[] Zip(string manifest, string extra = null, bool tarou = false) {
+    static byte[] Zip(string manifest, string extra = null, bool tarou = false, string prefix = "fixture/") {
         using (var memory = new MemoryStream()) {
             using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, true)) {
                 foreach (var item in new Dictionary<string, string> {
-                    {"fixture/manifest.json", manifest}, {"fixture/worker.js", "console.log('synthetic');"},
-                    {tarou ? "fixture/src/views/sidePanel/main.html" : "fixture/src/panel/index.html", "<!doctype html><title>synthetic</title>"}}) {
+                    {prefix + "manifest.json", manifest}, {prefix + "worker.js", "console.log('synthetic');"},
+                    {prefix + (tarou ? "src/views/sidePanel/main.html" : "src/panel/index.html"), "<!doctype html><title>synthetic</title>"}}) {
                     using (var stream = zip.CreateEntry(item.Key).Open()) { var bytes = Encoding.UTF8.GetBytes(item.Value); stream.Write(bytes, 0, bytes.Length); }
                 }
                 if (extra != null) using (var stream = zip.CreateEntry(extra).Open()) stream.WriteByte(1);
@@ -27,8 +29,63 @@ internal static class SetupChecks {
         }
     }
     static readonly string Manifest = "{\"manifest_version\":3,\"name\":\"arcarum-dungeon\",\"version\":\"0.1.0\",\"background\":{\"service_worker\":\"worker.js\"},\"permissions\":[\"storage\"],\"host_permissions\":[\"*://*.granbluefantasy.jp/*\"]}";
+    static void BrowserUpdateChecks() {
+        var nonce = Guid.NewGuid().ToString("N");
+        foreach (var role in new[] { "application", "tarou" })
+            Rules.Need(BrowserUpdate.Parse(new[] { "--browser-update", role, "123", nonce }) == 123, "Update request routing");
+        Reject(() => BrowserUpdate.Parse(new[] { "--browser-update", "other", "123", nonce }), "unexpected update role");
+        Reject(() => BrowserUpdate.Parse(new[] { "--browser-update", "tarou", "0", nonce }), "invalid update parent");
+        Reject(() => BrowserUpdate.Parse(new[] { "--browser-update", "tarou", "123", nonce + ".accepted" }), "invalid update channel");
+        foreach (var mode in new[] { "current", "closed", "manual", "switch", "fault", "timeout", "failed-apply", "update" }) {
+            var channel = BrowserUpdate.Channel(nonce);
+            using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, channel))
+            using (var accepted = new EventWaitHandle(false, EventResetMode.ManualReset, channel + ".accepted"))
+            using (var cancel = new EventWaitHandle(false, EventResetMode.ManualReset, channel + ".cancel"))
+            using (var parent = Process.Start(new ProcessStartInfo {
+                FileName = System.Reflection.Assembly.GetExecutingAssembly().Location,
+                Arguments = "--update-host-fixture " + nonce + " " + mode, CreateNoWindow = true, UseShellExecute = false
+            })) {
+                int applied = 0, launched = 0;
+                try {
+                    if (mode == "closed") Rules.Need(parent.WaitForExit(10000), "Synthetic host exit");
+                    Action apply = () => {
+                        ++applied;
+                        if (mode == "failed-apply") throw new IOException("synthetic installation failure");
+                    };
+                    Action launch = () => { Rules.Need(applied == 1, "Apply before restart"); ++launched; };
+                    Func<int> finish = () => BrowserUpdate.Finish(mode == "current" ? null : apply,
+                        parent, ready, accepted, cancel, launch, mode == "timeout" ? 100 : 10000);
+                    if (mode == "timeout" || mode == "failed-apply") Reject(() => finish(), mode);
+                    else {
+                        var expected = mode == "update" ? 0 : mode == "current" ? BrowserUpdate.Current : BrowserUpdate.Cancelled;
+                        Rules.Need(finish() == expected, "Update handshake " + mode);
+                    }
+                    Rules.Need(applied == (mode == "update" || mode == "failed-apply" ? 1 : 0) &&
+                        launched == (mode == "update" ? 1 : 0) && !ready.WaitOne(0), "Update side effects " + mode); ++passed;
+                } finally {
+                    cancel.Set(); accepted.Set(); ready.Set();
+                    Rules.Need(parent.WaitForExit(10000), "Release synthetic host");
+                }
+            }
+        }
+    }
+    // Simulate only the native host's named-event/exit contract in a separate test process.
+    static int UpdateHostFixture(string nonce, string mode) {
+        var channel = BrowserUpdate.Channel(nonce);
+        using (var ready = EventWaitHandle.OpenExisting(channel))
+        using (var accepted = EventWaitHandle.OpenExisting(channel + ".accepted"))
+        using (var cancel = EventWaitHandle.OpenExisting(channel + ".cancel")) {
+            if (mode == "closed") return 0;
+            if (WaitHandle.WaitAny(new WaitHandle[] { cancel, ready }, 15000) != 1 || mode == "manual") return 0;
+            if (mode == "switch") { cancel.Set(); accepted.WaitOne(10000); return 0; }
+            if (mode == "timeout") { cancel.WaitOne(10000); return 0; }
+            accepted.Set();
+            return mode == "fault" ? 3 : 0;
+        }
+    }
     static int Main(string[] args) {
         try {
+            if (args.Length == 3 && args[0] == "--update-host-fixture") return UpdateHostFixture(args[1], args[2]);
             if (args.Length == 4 && args[0] == "--archives") {
                 using (var guards = new Paths()) {
                     var tarou = Archive.Inspect(guards.Read(Paths.Local(args[2]), Rules.ArchiveLimit,
@@ -46,6 +103,7 @@ internal static class SetupChecks {
             }
             Rules.Need(args.Length == 2 && Directory.Exists(args[0]) && !Directory.EnumerateFileSystemEntries(args[0]).Any(), "New empty setup-check directory and exact compiled fixture inventory required");
             var root = Paths.Local(args[0]); var raw = Zip(Manifest); var valid = Archive.Inspect(raw, "arcarum-dungeon", null);
+            BrowserUpdateChecks();
             Prerequisites.CheckValues(528040, "154.0.4258.62", null); ++passed;
             Prerequisites.CheckValues(533510, "0.0.0.0", "154.0.4258.62"); ++passed;
             Reject(() => Prerequisites.CheckValues(461808, "154.0.4258.62", null), "legacy framework");
@@ -113,12 +171,15 @@ internal static class SetupChecks {
             var roles = new List<CheckedPackage> {zero, valid, valid};
             foreach (var name in new[] { "valid", "corrupt", "wrong-root" }) Directory.CreateDirectory(Path.Combine(root, name));
             var envelope = Catalogue.Encode(Path.Combine(root, "valid"), roles);
+            var updateIdentity = Integration.BrowserUpdateIdentity(Path.Combine(root, "valid"), new string('a', 64));
+            Paths.WriteNew(Path.Combine(root, "valid", "updater-identity.bin"), updateIdentity);
             Paths.WriteNew(Path.Combine(root, "valid", "component-catalogue.bin"), envelope);
             var damaged = (byte[])envelope.Clone(); damaged[damaged.Length / 2] ^= 1;
             Paths.WriteNew(Path.Combine(root, "corrupt", "component-catalogue.bin"), damaged);
             Paths.WriteNew(Path.Combine(root, "wrong-root", "component-catalogue.bin"), envelope);
             ManualChecks(root, Paths.Local(args[1]), valid);
             UpdateChecks(root, Paths.Local(args[1]), valid);
+            TarouUpdateChecks(root, Paths.Local(args[1]), valid);
             FirstPublicationChecks(root);
             SystemProxyChecks();
             Console.WriteLine("Checking owned/unrelated-file uninstall boundaries..."); IntegrationChecks(root, Paths.Local(args[1]), valid);
@@ -248,6 +309,71 @@ internal static class SetupChecks {
         var initial = Catalogue.Encode(application, new List<CheckedPackage> { zero, tarou, arcarum }); Paths.WriteNew(catalogue, initial);
         return application;
     }
+    static void TarouUpdateChecks(string root, string payload, CheckedPackage arcarum) {
+        var app = Fixture(Path.Combine(root, "tu"), payload, arcarum);
+        Paths.WriteNew(Path.Combine(app, ApplicationOwner.Name),
+            ApplicationOwner.Encode(app, SetupInputs.HostFingerprint, ApplicationUpdate.CurrentFiles()));
+        var live = Path.Combine(app, "Components", "tarou"); var gate = Path.Combine(app, "component-catalogue.bin");
+        var initial = File.ReadAllBytes(gate);
+        string version = "1.0.0.0";
+        var release = Zip(Manifest.Replace("arcarum-dungeon", "Tarou").Replace("0.1.0", "1.10.0"),
+            tarou: true, prefix: "Chrome-Extension-Tarou/");
+        string digest = Rules.Hash(release);
+        int downloads = 0;
+        Func<string,int,byte[]> fetch = (url, limit) => {
+            var repo = "https://github.com/" + PublicSource.Repository("tarou") + "/releases/";
+            var name = "Chrome-Extension-Tarou.v" + version + ".zip";
+            var link = repo + "download/" + version + "/" + name;
+            if (url == link) { ++downloads; return release; }
+            Rules.Need(url == "https://api.github.com/repos/Waaatanuki/Chrome-Extension-Tarou/releases/latest", "Tarou source URL");
+            return Encoding.ASCII.GetBytes("{\"draft\":false,\"prerelease\":false,\"id\":1,\"tag_name\":" + Json.Quote(version) +
+                ",\"html_url\":" + Json.Quote(repo + "tag/" + version) + ",\"assets\":[{\"id\":2,\"state\":\"uploaded\",\"name\":" +
+                Json.Quote(name) + ",\"size\":" + release.Length + ",\"digest\":" + Json.Quote("sha256:" + digest) +
+                ",\"browser_download_url\":" + Json.Quote(link) + "}]}");
+        };
+        Rules.Need(TarouUpdate.Prepare(app, null, fetch) == null, "Equal normalized Tarou version"); ++passed;
+        version = "0.99"; Rules.Need(TarouUpdate.Prepare(app, null, fetch) == null && downloads == 0, "No downgrade or redundant download"); ++passed;
+        version = "1.10.0"; digest = new string('0', 64);
+        Reject(() => TarouUpdate.Prepare(app, null, fetch), "Tarou asset digest mismatch before shutdown");
+        digest = Rules.Hash(release);
+        var apply = TarouUpdate.Prepare(app, null, fetch);
+        Rules.Need(apply != null && File.ReadAllBytes(gate).SequenceEqual(initial), "Tarou download changed active component"); ++passed;
+        using (var running = new Paths()) { running.ExclusiveApplication(app); Reject(apply, "Tarou update while browser open"); }
+        var ownerPath = Path.Combine(app, ApplicationOwner.Name);
+        var owner = File.ReadAllBytes(ownerPath);
+        var otherBuild = new string(SetupInputs.HostFingerprint[0] == 'a' ? 'b' : 'a', 64);
+        File.WriteAllBytes(ownerPath, ApplicationOwner.Encode(app, otherBuild, ApplicationUpdate.CurrentFiles()));
+        Reject(apply, "Prepared Tarou update after a different host build was installed");
+        Rules.Need(File.ReadAllBytes(gate).SequenceEqual(initial) && !Directory.Exists(Path.Combine(app, "ManualReloadEvidence")),
+            "Host change must stop Tarou update before publication"); ++passed;
+        File.WriteAllBytes(ownerPath, owner);
+        using (var held = new FileStream(gate, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Reject(apply, "Blocked Tarou catalogue swap");
+        Rules.Need(File.ReadAllBytes(gate).SequenceEqual(initial) && Directory.Exists(live) && !File.Exists(Path.Combine(live, "worker.js")),
+            "Failed Tarou publication did not restore the original tree"); ++passed;
+        ApplicationOwner.NoPending(app);
+        apply();
+        var before = ManualReload.Decode(app, initial); var after = ManualReload.Decode(app, File.ReadAllBytes(gate));
+        using (var pin = new Paths()) Rules.Need(after[1].Tree == ManualReload.ReadTree(live, pin).Tree &&
+            before[0].Tree == after[0].Tree && before[2].Tree == after[2].Tree && before[1].Tree != after[1].Tree,
+            "Tarou update must re-admit only the same-path Tarou tree"); ++passed;
+        var owned = Integration.Decode(app, File.ReadAllBytes(Path.Combine(app, Integration.Inventory)));
+        Rules.Need(owned.Any(item => item.Name == "Components/tarou/worker.js") && TarouUpdate.Prepare(app, null, fetch) == null,
+            "Updated Tarou inventory and repeat check"); ++passed;
+        Reject(apply, "Prepared action cannot overwrite a subsequent update");
+        // Simulate power loss between the two directory renames while the
+        // previously accepted catalogue still selects the old tree.
+        var id = Guid.NewGuid().ToString("N");
+        var journal = Path.Combine(app, "ManualReloadEvidence", id);
+        Paths.WriteNew(Path.Combine(journal, "previous-catalogue.bin"), File.ReadAllBytes(gate));
+        Paths.WriteNew(Path.Combine(journal, "accepted-catalogue.bin"), initial);
+        Paths.WriteNew(Path.Combine(app, ApplicationOwner.Pending), Encoding.ASCII.GetBytes("EXPLICIT_TAROU_UPDATE\n" + id + "\n"));
+        Directory.Move(live, Path.Combine(journal, "previous-tarou"));
+        TarouUpdate.RecoverPending(app);
+        ApplicationOwner.NoPending(app);
+        using (var pin = new Paths()) Rules.Need(ManualReload.ReadTree(live, pin).Tree == after[1].Tree,
+            "Interrupted Tarou update must recover the last accepted tree at the same path"); ++passed;
+    }
     static void ManualChecks(string root, string payload, CheckedPackage arcarum) {
         var application = Fixture(Path.Combine(root, "m"), payload, arcarum);
         var catalogue = Path.Combine(application, "component-catalogue.bin"); var initial = File.ReadAllBytes(catalogue);
@@ -346,8 +472,64 @@ internal static class SetupChecks {
         }), "destination appearing during preparation is preserved");
         Rules.Need(File.ReadAllBytes(collision).SequenceEqual(new byte[] { 9 }) && File.Exists(Path.Combine(staged, "prepared.txt")), "Collision replaced destination or removed staging"); ++passed;
     }
+    static void ProductReleaseChecks(string root) {
+        const string project = "https://github.com/kanajin/StarryFish";
+        var current = new Version(SetupInputs.Version);
+        var version = new Version(current.Major + 1, 0, 0).ToString();
+        var name = "StarryFish-" + version + "-windows-x64-setup.exe";
+        var baseUrl = project + "/releases/download/v" + version + "/";
+        var bytes = new byte[] { 1, 7, 3 };
+        var sums = Encoding.ASCII.GetBytes(Rules.Hash(bytes) + "  " + name + "\r\n");
+        Func<string, byte[], string> asset = (file, data) => "{\"name\":" + Json.Quote(file) + ",\"id\":2,\"state\":\"uploaded\",\"size\":" + data.Length +
+            ",\"browser_download_url\":" + Json.Quote(baseUrl + file) + ",\"digest\":\"sha256:" + Rules.Hash(data) + "\"}";
+        var release = "{\"tag_name\":\"v" + version + "\",\"html_url\":" + Json.Quote(project + "/releases/tag/v" + version) +
+            ",\"draft\":false,\"prerelease\":false,\"id\":1,\"assets\":[" + asset(name, bytes) + "," + asset("SHA256SUMS.txt", sums) + "]}";
+        var mac = "{\"tag_name\":\"macos-preview-20261202\",\"draft\":false,\"prerelease\":true}";
+        Func<string, string, byte[], byte[], Action> prepare = (latest, feed, checksums, payload) =>
+            ProductRelease.Prepare(root, (url, limit) => {
+                if (url == "https://api.github.com/repos/kanajin/StarryFish/releases/latest") return Encoding.UTF8.GetBytes(latest);
+                if (feed != null && url == "https://api.github.com/repos/kanajin/StarryFish/releases?per_page=20&page=1") return Encoding.UTF8.GetBytes(feed);
+                if (checksums != null && url == baseUrl + "SHA256SUMS.txt") return checksums;
+                if (payload != null && url == baseUrl + name) return payload;
+                throw new Exception("Unexpected fixture request");
+            });
+        Rules.Need(prepare(mac, "[" + mac + "," + release + "]", sums, bytes) != null, "Windows update after platform preview"); ++passed;
+        foreach (var existing in new[] { current.ToString(), "0.0.0" }) {
+            Rules.Need(prepare(release.Replace(version, existing), null, null, null) == null, "Equal/older release must not download or restart"); ++passed;
+        }
+        Reject(() => prepare(release.Replace(baseUrl + name, "https://example.org/setup.exe"), null, null, null), "Foreign installer");
+        Reject(() => prepare(release.Replace(project + "/releases/tag/", "https://example.org/tags/"), null, null, null), "Foreign release");
+        Reject(() => prepare(release.Replace("sha256:", "sha1:"), null, null, null), "Unsupported release digest");
+        Reject(() => prepare(release, null, new byte[] { 3 }, null), "Truncated checksum download");
+        Reject(() => prepare(release, null, sums, new byte[] { 3, 7, 1 }), "Modified installer download");
+        var badSums = Encoding.ASCII.GetBytes(new string('0', 64) + "  " + name + "\r\n");
+        Reject(() => prepare(release.Replace(asset("SHA256SUMS.txt", sums), asset("SHA256SUMS.txt", badSums)), null, badSums, null),
+            "Installer and checksum manifest disagree");
+        Reject(() => prepare(mac, "[]", null, null), "No Windows release");
+
+        // Exercise the handoff with the actual built host's version resource.
+        // The fixture substitutes only process creation and never runs an installer.
+        var identity = new Member("StarryFish-" + current + "-windows-x64-setup.exe", bytes.Length, Rules.Hash(bytes));
+        string staged = null; int exit = 0;
+        Func<System.Diagnostics.ProcessStartInfo, int> run = start => {
+            staged = start.FileName;
+            Rules.Need(Path.GetFileName(staged) == identity.Name && start.WorkingDirectory == Path.GetDirectoryName(staged) &&
+                !start.UseShellExecute && start.Arguments == "--upgrade \"" + root + "\" " + current + " " + SetupInputs.HostFingerprint &&
+                File.ReadAllBytes(staged).SequenceEqual(bytes), "Incorrect bound installer handoff");
+            Reject(() => { using (File.Open(staged, FileMode.Open, FileAccess.Write, FileShare.ReadWrite)) {} },
+                "Downloaded installer pinned through process handoff");
+            return exit;
+        };
+        var stagingParent = Path.GetDirectoryName(root);
+        ProductRelease.Apply(root, current, identity, bytes, run, stagingParent);
+        Rules.Need(staged != null && !Directory.Exists(Path.GetDirectoryName(staged)), "Staged installer not cleaned after success"); ++passed;
+        exit = 1; staged = null;
+        Reject(() => ProductRelease.Apply(root, current, identity, bytes, run, stagingParent), "Failed upgrade cannot restart browser");
+        Rules.Need(staged != null && !Directory.Exists(Path.GetDirectoryName(staged)), "Staged installer not cleaned after failure"); ++passed;
+    }
     static void UpdateChecks(string root, string payload, CheckedPackage arcarum) {
         var application = Fixture(Path.Combine(root, "u"), payload, arcarum);
+        ProductReleaseChecks(application);
         var members = ApplicationUpdate.CurrentFiles(); var ownerPath = Path.Combine(application, ApplicationOwner.Name);
         var owner = ApplicationOwner.Encode(application, SetupInputs.HostFingerprint, members); Paths.WriteNew(ownerPath, owner);
         Rules.Need(ApplicationOwner.Decode(application, owner).Files.Count == members.Length, "Application ownership round trip"); ++passed;
@@ -390,6 +572,9 @@ internal static class SetupChecks {
         var retired = Encoding.ASCII.GetBytes("synthetic retired app code"); Paths.WriteNew(Path.Combine(application, "Scripts", "retired.js"), retired);
         oldMembers.Add(new Member("Scripts/retired.js", retired.Length, Rules.Hash(retired)));
         var oldOwner = ApplicationOwner.Encode(application, oldFingerprint, oldMembers); File.WriteAllBytes(ownerPath, oldOwner);
+        Reject(() => ApplicationUpdate.ApplyChecked(payload, application, SetupInputs.HostFingerprint), "Stale browser update after competing installation");
+        Rules.Need(File.ReadAllBytes(ownerPath).SequenceEqual(oldOwner) && File.ReadAllBytes(executable).SequenceEqual(oldExecutable) &&
+            !File.Exists(gate) && !Directory.Exists(Path.Combine(application, "ApplicationUpdateEvidence")), "Stale update modified the installation"); ++passed;
         var worker = Path.Combine(application, "Components", "arcarum-dungeon", "worker.js"); File.WriteAllBytes(worker, new byte[] { 7 });
         Reject(() => ApplicationUpdate.ApplyChecked(payload, application), "unaccepted helper blocks application update");
         File.WriteAllBytes(worker, arcarum.Files["worker.js"]);
@@ -408,7 +593,7 @@ internal static class SetupChecks {
         // Only our deliberately blocked fixture is resumed after proving no file
         // was replaced. Production never clears an unknown-outcome marker.
         File.Delete(gate);
-        ApplicationUpdate.ApplyChecked(payload, application);
+        ApplicationUpdate.ApplyChecked(payload, application, oldFingerprint);
         var committed = ApplicationOwner.Decode(application, File.ReadAllBytes(ownerPath));
         Rules.Need(committed.Fingerprint == SetupInputs.HostFingerprint && !File.Exists(gate), "Updated payload owner/gate mismatch"); ++passed;
         foreach (var item in members) Rules.Need(Rules.Hash(File.ReadAllBytes(Path.Combine(application, item.Name.Replace('/', '\\')))) == item.Hash, "Updated application byte mismatch"); ++passed;

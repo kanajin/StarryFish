@@ -22,6 +22,10 @@ internal static class Integration {
         var digest = Rules.Hash(Encoding.Unicode.GetBytes(Paths.Local(root).ToLowerInvariant())).Substring(0, 16);
         return Paths.Local(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarryFish", "Installations", digest));
     }
+    internal static byte[] BrowserUpdateIdentity(string root, string digest) {
+        var entropy = Encoding.UTF8.GetBytes("StarryFish.BrowserUpdate.v1\n" + Paths.Local(root).ToLowerInvariant());
+        return ProtectedData.Protect(Encoding.ASCII.GetBytes(digest), entropy, DataProtectionScope.CurrentUser);
+    }
     internal static string RegisteredUninstaller() {
         using (var key=Registry.CurrentUser.OpenSubKey(Key)) {
             var text=key==null?null:key.GetValue("UninstallString") as string;
@@ -167,6 +171,7 @@ internal static class Integration {
                 key.SetValue("Publisher", "kanajin"); key.SetValue("InstallLocation", root);
                 key.SetValue("DisplayIcon", Path.Combine(root, "StarryFish.exe") + ",0");
                 key.SetValue("UninstallString", "\"" + setup + "\" --uninstall");
+                key.SetValue("BrowserUpdateIdentity", BrowserUpdateIdentity(root, Rules.Hash(bytes)), RegistryValueKind.Binary);
                 key.SetValue("URLInfoAbout", "https://github.com/kanajin/StarryFish");
                 key.SetValue("NoModify", 1, RegistryValueKind.DWord); key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
             }

@@ -1,0 +1,10 @@
+{
+  "bookmarks": [
+    {"id": "starryfish-bookmarks", "world": "MAIN", "runAt": "document_start", "js": ["bookmark_seed.js", "bookmark_context.js", "gbf-bookmark.js"]}
+  ],
+  "translation": [
+    {"id": "starryfish-translation-bridge", "world": "ISOLATED", "runAt": "document_start", "js": ["isolated_bridge.js"]},
+    {"id": "starryfish-translation-api", "world": "MAIN", "runAt": "document_start", "js": ["gm_page.js"]},
+    {"id": "starryfish-translation", "world": "MAIN", "runAt": "document_end", "js": ["gbf-translation.js"]}
+  ]
+}

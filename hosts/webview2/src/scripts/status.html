@@ -1,10 +1,19 @@
 <!doctype html><meta charset="utf-8">
-<title>StarryFish 游戏准备</title>
-<style>body{font:16px 'Segoe UI',sans-serif;padding:24px;line-height:1.6}</style>
-<h1>准备进入 GBF</h1>
-<p>首次启动按安装时选择的 acgpower、岛风go 或直连核对连接配置。使用加速器时，请先启动并启用它；也可从代理图标切换。核对成功后，游戏会在这里打开。</p>
-<p>右侧「功能」中的太郎、肉鸽按钮分别打开或关闭助手；肉鸽也可拆成独立窗口。「双窗」可以并排显示两个等宽游戏页面。</p>
-<p>这是轻量宿主的独立资料，保留原有 CEF 资料。Mobage 邮箱、密码和验证码由你本人输入。</p>
-<h2>内置书签与汉化</h2>
-<p>在 GBF 游戏页自动运行，设置保存在当前资料。离线验证模式不开放游戏网络。</p>
-<p>脚本代码随 StarryFish 包更新；汉化译文、样式及可选翻译服务仍需联网。</p>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StarryFish · 书签与汉化</title>
+<style>
+  :root{color-scheme:light dark} body{max-width:36rem;margin:auto;padding:24px;font:16px/1.6 system-ui,sans-serif}
+  h1{font-size:1.5rem} h2{font-size:1.1rem;margin-top:2rem}
+  label{display:flex;align-items:center;gap:.7rem;padding:.5rem 0;cursor:pointer} input{width:1.1rem;height:1.1rem}
+  #status{min-height:1.6em} button{font:inherit}
+</style>
+<h1>书签与汉化</h1>
+<p>开关保存在当前资料中。切换后，StarryFish 会刷新已打开的 GBF 游戏页。</p>
+<label><input type="checkbox" id="bookmarks" disabled>GBF 书签</label>
+<label><input type="checkbox" id="translation" disabled>GBF 汉化</label>
+<p id="status" role="status">正在读取设置…</p>
+<button type="button" id="retry" hidden>重新读取</button>
+<h2>其他组件</h2>
+<p>在工具栏点太郎或肉鸽图标可打开对应助手，在代理菜单可打开 ZeroOmega 设置。太郎可在面板点“更新”。</p>
+<p>书签和汉化脚本随 StarryFish 更新。译文、样式和可选翻译服务需要联网。</p>
+<script src="status.js"></script>

@@ -76,14 +76,15 @@ internal sealed class ApplicationUpdateOutcome : IOException {
 internal static class ApplicationUpdate {
     internal static Member[] CurrentFiles() { return SetupInputs.Files.Where(item => !item.Name.StartsWith("Components/", StringComparison.Ordinal)).ToArray(); }
     static string MemberPath(string root, string name) { return Paths.Local(Path.Combine(root, name.Replace('/', '\\'))); }
-    internal static void Apply(string package, string application) {
+    internal static void Apply(string package, string application, string expectedPreviousFingerprint) {
         package = Paths.Local(package); application = Paths.Local(application);
         Installer.Inspect(package); Prerequisites.Check();
-        ApplyChecked(package, application);
+        TarouUpdate.RecoverPending(application);
+        ApplyChecked(package, application, expectedPreviousFingerprint);
     }
     // Shared by production and isolated fixtures after package/prerequisite
     // validation. Never invokes a network, browser or user-profile API.
-    internal static void ApplyChecked(string package, string application) {
+    internal static void ApplyChecked(string package, string application, string expectedPreviousFingerprint = null) {
         using (var root = new Paths()) using (var source = new Paths()) using (var helpers = new Paths()) {
             root.Ancestors(application); root.ExclusiveApplication(application); source.Ancestors(package);
             ApplicationOwner.NoPending(application);
@@ -92,6 +93,8 @@ internal static class ApplicationUpdate {
             using (var prior = new Paths()) {
                 priorOwner = prior.Read(MemberPath(application, ApplicationOwner.Name), ApplicationOwner.Limit);
                 previous = ApplicationOwner.Decode(application, priorOwner);
+                Rules.Need(expectedPreviousFingerprint == null || previous.Fingerprint == expectedPreviousFingerprint,
+                    "检查更新后已安装的 StarryFish 版本发生变化，请从当前版本重新检查。");
                 foreach (var item in previous.Files) snapshots.Add(item.Name, prior.Read(MemberPath(application, item.Name), item.Bytes, item.Hash));
                 // These handles remain pinned through publication: unlike old
                 // executable files, helper/catalogue bytes are never replaced.

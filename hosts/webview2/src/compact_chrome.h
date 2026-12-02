@@ -55,13 +55,17 @@ inline CompactToolbar ToolbarGeometry(int width, unsigned dpi, size_t tab_count 
       {tabs_x + tabs_width + px(4), px(6), px(30), px(30)},
       {px(8), px(4), button, button}};
 }
-struct HelperHeader { Rect title, pin, close; };
+struct HelperHeader { Rect title, update, pin, close; };
 inline HelperHeader HeaderGeometry(Rect panel, unsigned dpi) {
   const auto px = [dpi](int n) { return UiPixels(n, dpi); };
-  const int button = (std::min)(px(32), (std::max)(0, panel.width - px(12)) / 2);
+  const int available = (std::max)(0, panel.width - px(16));
+  const int button = (std::min)(px(32), available / 3);
+  const int update = (std::min)(px(48), available - 2 * button);
   const int close_x = panel.x + panel.width - px(4) - button;
   const int pin_x = close_x - px(4) - button;
-  return {{panel.x, panel.y, (std::max)(0, pin_x - panel.x - px(4)), px(40)},
+  const int update_x = pin_x - px(4) - update;
+  return {{panel.x, panel.y, (std::max)(0, update_x - panel.x - px(4)), px(40)},
+      {update_x, panel.y + px(4), update, px(32)},
       {pin_x, panel.y + px(4), button, px(32)}, {close_x, panel.y + px(4), button, px(32)}};
 }
 inline void FrameClientRect(LPARAM parameter, bool full, bool maximized, RECT work, int border) {

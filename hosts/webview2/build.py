@@ -149,7 +149,7 @@ def test():
     node = shutil.which('node')
     package.require(node is not None, 'use the existing Node runtime; do not install a new toolchain')
     subprocess.run([node, str(ROOT / 'checks/scripts.js')], check=True)
-    subprocess.run([node, str(ROOT / 'checks/user_scripts.js')], check=True)
+    subprocess.run([node, str(ROOT / 'checks/user_scripts.js'), str(BUILD / 'native/Release/Scripts')], check=True)
     subprocess.run([node, str(ROOT / 'checks/proxy_profiles.cjs')], check=True)
     subprocess.run([node, str(ROOT / 'checks/loading_display.cjs')], check=True)
     subprocess.run([node, str(ROOT / 'checks/login_resume.cjs')], check=True)
@@ -222,7 +222,9 @@ def compile_setup(fingerprint, output):
               '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll', '/r:System.Security.dll',
               '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll',
                '/win32icon:' + str(ROOT.parents[1] / 'assets/starryfish.ico'), str(ROOT / 'setup/Source.cs'), str(ROOT / 'setup/Setup.cs'), str(ROOT / 'setup/ManualReload.cs'),
-               str(ROOT / 'setup/ApplicationUpdate.cs'), str(ROOT / 'setup/SetupWindow.cs'), str(ROOT / 'setup/SetupOptions.cs'),
+               str(ROOT / 'setup/ApplicationUpdate.cs'), str(ROOT / 'setup/BrowserUpdate.cs'),
+               str(ROOT / 'setup/ProductRelease.cs'), str(ROOT / 'setup/TarouUpdate.cs'),
+               str(ROOT / 'setup/SetupWindow.cs'), str(ROOT / 'setup/SetupOptions.cs'),
                str(ROOT / 'setup/EmbeddedPackage.cs'), str(ROOT / 'setup/Integration.cs'), str(ROOT / 'setup/CleanUninstall.cs'), str(generated)]
     subprocess.run([*common, '/target:winexe', '/resource:' + str(embedded) + ',StarryFish.Payload.zip', '/main:Gbrowser.Setup.Program', '/out:' + str(destination / 'StarryFishSetup.exe')],
                    stdout=output, stderr=subprocess.STDOUT, check=True)
@@ -342,8 +344,9 @@ def prepare_user_scripts(output):
     members['gbf-bookmark.js'] = raw['gbf-bookmark-0.2.8.user.js']
     members['gbf-translation.js'] = raw['gbf-translation-2.9.5.user.js']
     manifest = json.loads(members['manifest.json'])
-    references = [manifest['background']['service_worker'], 'request_policy.js',
-                  *[name for group in manifest['content_scripts'] for name in group['js']]]
+    groups = json.loads(members['script_groups.json'])
+    references = [manifest['background']['service_worker'], 'request_policy.js', 'script_settings.js', 'status.js',
+                  *[name for feature in groups.values() for group in feature for name in group['js']]]
     package.require(all(name in members for name in references), 'script manifest references an absent file')
     files = {name: (len(value), hashlib.sha256(value).hexdigest()) for name, value in members.items()}
     tree = hashlib.sha256(json.dumps(sorted((name, identity[1]) for name, identity in files.items()),
@@ -450,10 +453,21 @@ def test_profile_transfer_runtime():
     print('Synthetic runtime evidence:', directory, flush=True)
     subprocess.run([str(BUILD / 'native/Release/ProfileTransferRuntimeChecks.exe'), directory], check=True, timeout=300)
 
+def test_script_settings_runtime():
+    verify()
+    directory = Path(tempfile.mkdtemp(prefix='starryfish-script-settings-'))
+    environment = dict(os.environ)
+    environment['WEBVIEW2_USER_DATA_FOLDER'] = str(directory / 'Runtime' / 'Data')
+    environment.pop('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS', None)
+    environment.pop('WEBVIEW2_BROWSER_EXECUTABLE_FOLDER', None)
+    print('Synthetic script settings evidence:', directory, flush=True)
+    subprocess.run([str(BUILD / 'native/Release/ProfileTransferRuntimeChecks.exe'), str(directory), 'script-settings'],
+                   env=environment, check=True, timeout=300)
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument('command', choices=('build', 'test', 'verify', 'package', 'package-setup', 'test-profile-transfer-runtime'))
+    parser.add_argument('command', choices=('build', 'test', 'verify', 'package', 'package-setup', 'test-profile-transfer-runtime', 'test-script-settings-runtime'))
     parser.add_argument('--build-dir', default='.build', help='Isolated build directory directly under this host')
     args = parser.parse_args()
     if not args.build_dir.startswith('.build') or Path(args.build_dir).name != args.build_dir or '/' in args.build_dir or '\\' in args.build_dir:
@@ -463,7 +477,8 @@ if __name__ == '__main__':
     if publication_path.parent != ROOT.resolve():
         parser.error('build-dir must remain under the host')
     try:
-        {'build': build, 'test': test, 'verify': verify, 'package': package_candidate, 'package-setup': package_setup, 'test-profile-transfer-runtime': test_profile_transfer_runtime}[args.command]()
+        {'build': build, 'test': test, 'verify': verify, 'package': package_candidate, 'package-setup': package_setup,
+         'test-profile-transfer-runtime': test_profile_transfer_runtime, 'test-script-settings-runtime': test_script_settings_runtime}[args.command]()
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         print('STOP:', error, file=sys.stderr)
         sys.exit(1)

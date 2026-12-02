@@ -67,7 +67,7 @@ function worker(options = {}) {
   const state = {URL, TextEncoder, TextDecoder, AbortController,
     setTimeout: (fn, delay) => { timers.set(++timerId, {fn, delay}); return timerId; },
     clearTimeout: id => timers.delete(id),
-    chrome: {runtime: {id: extensionId, onConnect: connect}, declarativeNetRequest: {
+    chrome: {runtime: {id: extensionId, onConnect: connect, onMessage: event()}, declarativeNetRequest: {
       updateSessionRules: value => { rules.push(value); return options.rules ? options.rules(value) : Promise.resolve(); }}},
     fetch: async (url, init) => {
       requests.push({url, init}); if (options.fetch) return options.fetch(url, init);
@@ -76,7 +76,7 @@ function worker(options = {}) {
         cancel: async () => {}})}};
     }};
   vm.createContext(state);
-  state.importScripts = () => vm.runInContext(source('request_policy.js'), state);
+  state.importScripts = (...files) => files.forEach(file => vm.runInContext(source(file), state));
   vm.runInContext(source('worker.js'), state);
   function port(value = sender()) {
     const result = {name: 'gbrowser-translation-v1', sender: value, onMessage: event(), onDisconnect: event(),
@@ -86,7 +86,71 @@ function worker(options = {}) {
   }
   return {port, ports, timers, requests, rules};
 }
+const settingsKey = 'starryfishScriptSettings';
+function settingsWorker(store = {}, registered = new Map()) {
+  const onMessage = event(), getURL = file => 'chrome-extension://' + extensionId + '/' + file;
+  const runtime = {id: extensionId, getURL, onMessage};
+  const storage = {get: async key => ({[key]: store[key]}), set: async values => { Object.assign(store, values); }};
+  const scripting = {
+    getRegisteredContentScripts: async () => [...registered.values()],
+    unregisterContentScripts: async ({ids}) => { ids.forEach(id => registered.delete(id)); },
+    registerContentScripts: async groups => {
+      assert(groups.every(group => !registered.has(group.id)));
+      groups.forEach(group => registered.set(group.id, group));
+    },
+    updateContentScripts: async groups => {
+      assert(groups.every(group => registered.has(group.id)));
+      groups.forEach(group => registered.set(group.id, group));
+    }
+  };
+  const state = {chrome: {runtime, storage: {local: storage}, scripting}, fetch: async url => {
+    assert.equal(url, getURL('script_groups.json'));
+    return {ok: true, json: async () => JSON.parse(source('script_groups.json'))};
+  }};
+  vm.runInNewContext(source('script_settings.js'), state);
+  function request(change = {}, identity = {}) {
+    return new Promise(resolve => {
+      const [pending] = onMessage.fire({channel: 'starryfish-script-settings', type: 'read', ...change},
+        {id: extensionId, frameId: 0, url: getURL('status.html'), ...identity}, resolve);
+      if (!pending) resolve({error: true});
+    });
+  }
+  return {request, registered, store, storage, scripting};
+}
 (async () => {
+  await check('bookmarks and translation independently control complete script groups and survive restart', async () => {
+    const w = settingsWorker(), set = (name, enabled) => w.request({type: 'set', name, enabled});
+    assert.equal((await w.request()).settings.translation, true);
+    assert.equal(w.registered.size, 4);
+    assert.equal((await set('bookmarks', false)).changed, true);
+    assert.deepEqual([...w.registered.keys()].sort(), ['starryfish-translation', 'starryfish-translation-api', 'starryfish-translation-bridge']);
+    const translation = w.registered.get('starryfish-translation');
+    assert.equal(translation.runAt, 'document_end'); assert.equal(translation.world, 'MAIN');
+    assert.equal(w.registered.get('starryfish-translation-bridge').world, 'ISOLATED');
+    await Promise.all([set('translation', false), set('bookmarks', true)]);
+    assert.deepEqual([...w.registered.keys()], ['starryfish-bookmarks']);
+    const bookmarks = w.registered.get('starryfish-bookmarks');
+    assert.equal(bookmarks.runAt, 'document_start'); assert.equal(bookmarks.world, 'MAIN');
+    assert.deepEqual(Array.from(bookmarks.js), ['bookmark_seed.js', 'bookmark_context.js', 'gbf-bookmark.js']);
+    w.registered.clear();
+    const restored = settingsWorker(w.store, w.registered);
+    assert.equal((await restored.request()).settings.translation, false);
+    assert.deepEqual([...restored.registered.keys()], ['starryfish-bookmarks']);
+    assert.equal((await set('bookmarks', false)).changed, true); assert.equal(w.registered.size, 0);
+    assert.equal((await set('bookmarks', false)).changed, false);
+  });
+  await check('only trusted settings documents can change script state; failed writes restore prior registrations', async () => {
+    const w = settingsWorker();
+    const change = {type: 'set', name: 'translation', enabled: false};
+    for (const sender of [{frameId: 2}, {id: 'different'}, {url: 'https://game.granbluefantasy.jp/'}])
+      assert.equal((await w.request(change, sender)).error, true);
+    assert.equal(w.registered.size, 0);
+    await w.request(); w.storage.set = async () => { throw Error('storage unavailable'); };
+    assert.equal((await w.request(change)).error, true);
+    assert.equal(w.registered.size, 4); assert.equal(w.store[settingsKey], undefined);
+    w.store[settingsKey] = {bookmarks: 'unknown', translation: false};
+    assert.equal((await w.request()).error, true); assert.equal(w.store[settingsKey].bookmarks, 'unknown');
+  });
   await check('bookmark right click scopes the menu and preserves editable controls and original toggle', () => {
     const handlers = new Map(); let toggled = 0;
     class Element {
@@ -225,10 +289,13 @@ function worker(options = {}) {
   // Build output is part of the installer; this catches a missing/inert seed or
   // source copied under a name absent from the actual extension manifest.
   await check('generated extension includes referenced code and an invoked seed', () => {
-    const root = path.join(__dirname, '../.build/native/Release/Scripts');
+    const root = process.argv[2] || path.join(__dirname, '../.build/native/Release/Scripts');
     const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
-    for (const name of [manifest.background.service_worker, 'request_policy.js',
-      ...manifest.content_scripts.flatMap(group => group.js)]) assert.equal(fs.statSync(path.join(root, name)).isFile(), true);
+    const groups = JSON.parse(fs.readFileSync(path.join(root, 'script_groups.json'), 'utf8'));
+    assert.equal(manifest.content_scripts, undefined);
+    assert(manifest.permissions.includes('scripting') && manifest.permissions.includes('storage'));
+    for (const name of [manifest.background.service_worker, 'request_policy.js', 'script_settings.js', 'status.js',
+      ...Object.values(groups).flat().flatMap(group => group.js)]) assert.equal(fs.statSync(path.join(root, name)).isFile(), true);
     const window = {}; window.top = window; const data = new Map();
     vm.runInNewContext(fs.readFileSync(path.join(root, 'bookmark_seed.js'), 'utf8'), {window,
       location: {protocol: 'https:', hostname: 'game.granbluefantasy.jp'}, console,

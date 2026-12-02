@@ -1,5 +1,5 @@
 'use strict';
-importScripts('request_policy.js');
+importScripts('request_policy.js', 'script_settings.js');
 let active = 0, caiyunRules;
 function prepareCaiyun() {
   if (!caiyunRules) caiyunRules = chrome.declarativeNetRequest.updateSessionRules({removeRuleIds: [1001], addRules: [{

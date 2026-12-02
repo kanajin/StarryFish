@@ -27,6 +27,7 @@
 #include "proxy_preference.h"
 #include "proxy_profiles.h"
 #include "bookmark_navigation.h"
+#include "tarou_update_link.h"
 #include "convenience_layout.h"
 #include "dual_transition.h"
 #include "callback_gate.h"
@@ -39,6 +40,7 @@
 #include "compact_chrome.h"
 #include "host_ui_flow.h"
 #include "application_gate.h"
+#include "browser_update.h"
 #include "target_reply.h"
 #include "zero_initialization.h"
 #include "resource_cache.h"
@@ -68,16 +70,21 @@ constexpr int kNewTab = 111, kExtensions = 113, kMenu = 114;
 constexpr int kDownloads = 115, kProfiles = 116, kReturnProfile = 117, kExit = 118;
 constexpr int kDual = 119, kLink = 120, kMoba = 121, kDetach = 122, kTarouClose = 123, kTarouDetach = 124;
 constexpr int kLightTheme = 125, kDarkTheme = 126;
+constexpr int kTarouUpdate = 146;
 constexpr int kMinimize = 127, kMaximize = 128, kSecondaryMenu = 129;
 constexpr int kLayout1 = 130, kLayout2 = 131, kReload = 134;
 constexpr int kCacheToggle = 135, kCacheInfo = 136, kCacheClear = 137;
 constexpr int kHideLoading = 138;
 constexpr int kCaptureStop = 139, kCaptureInfo = 140, kCaptureClear = 141;
 constexpr int kSkillCooldown = 142, kCharacterKeys = 143, kModelInput = 144;
+constexpr int kGetUpdate = 145;
 constexpr UINT_PTR kCharacterTimer = 12;
 constexpr UINT kCacheResult = WM_APP + 10;
 constexpr UINT kProxyMenuReady = WM_APP + 11;
 constexpr UINT_PTR kShutdownTimer = 11;
+constexpr UINT_PTR kBrowserUpdateTimer = 16;
+constexpr UINT_PTR kScriptStartupTimer = 17;
+enum class SettingsTab { None, Proxy, Scripts };
 constexpr int kProxyProfileFirst = 3000;
 constexpr UINT kShowNotice = WM_APP + 8;
 constexpr UINT kMeasureSecondaryMenu = WM_APP + 9;
@@ -272,6 +279,7 @@ class Host {
     } catch (...) { cache_enabled_ = false; }
   }
   ~Host() {
+    if (browser_update_ && !update_close_) browser_update_->Cancel();
     callbacks_.Cancel(); lifecycle_callbacks_.Cancel();
     // Synchronous startup can fail before the message pump owns shutdown.
     // Startup failure has no game stream jobs. Stop its optional cache scan
@@ -393,6 +401,7 @@ class Host {
     buttons_[15] = Button(instance, kReload, L"刷新");
     buttons_[16] = Button(instance, kNewTab, L"新建标签");
     buttons_[17] = Button(instance, kCharacterKeys, L"键盘快捷键");
+    buttons_[18] = Button(instance, kTarouUpdate, L"更新");
     tarou_title_ = CreateWindowW(L"STATIC", L"Tarou", WS_CHILD | WS_CLIPSIBLINGS | SS_OWNERDRAW,
         0, 0, 10, 10, window_, nullptr, instance, nullptr);
     const auto frame = [&] {
@@ -816,6 +825,24 @@ class Host {
         [this, index, generation](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs*) -> HRESULT {
           if (CurrentView(index, generation)) StopNetworking(L"页面进程已停止；不会自动重放代理操作"); return S_OK;
         }).Get(), &token));
+    if (index == 2 || settings_tabs_[index] == SettingsTab::Scripts) Check(core->add_WebMessageReceived(
+        Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+            [this, index, generation](ICoreWebView2* sender, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+              Guard([&] {
+                if (closing_ || failed_ || !CurrentView(index, generation)) return;
+                const auto expected = Utf8ToWide(pages_[3]->url());
+                if (ComText([&](LPWSTR* p) { return args->get_Source(p); }) != expected ||
+                    ComText([&](LPWSTR* p) { return sender->get_Source(p); }) != expected) return;
+                LPWSTR raw = nullptr;
+                if (FAILED(args->TryGetWebMessageAsString(&raw))) return;
+                std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> held(raw, CoTaskMemFree);
+                const std::wstring_view message(raw ? raw : L"");
+                if (index == 2 && (message == L"gbrowser:scripts-ready" || message == L"gbrowser:scripts-unavailable"))
+                  FinishScriptStartup(message == L"gbrowser:scripts-ready");
+                else if (settings_tabs_[index] == SettingsTab::Scripts && message == L"gbrowser:scripts-changed")
+                  ReloadScriptPages();
+              }); return S_OK;
+            }).Get(), &token));
     if (gbrowser::webview::GameSurface(index) || index == 1 || index == kArcarumView) Check(core->add_WebMessageReceived(
         Callback<ICoreWebView2WebMessageReceivedEventHandler>(
             [this, index, generation](ICoreWebView2* sender, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
@@ -1306,11 +1333,38 @@ class Host {
       timings_.Mark("component-registrations-ready");
       phase_ = L"准备代理控制页";
 
-      if (BrowsingAvailable()) OpenHome(false);
-      else Check(views_[0].core->Navigate(Utf8ToWide(pages_[3]->url()).c_str()));
-      Check(views_[2].core->Navigate(Utf8ToWide(pages_[0]->url()).c_str()));
       RecordComponents();
+      // The extension installation callback can precede registration of its
+      // document_start scripts. Synchronize locally before the first game page.
+      script_startup_pending_ = true;
+      if (!SetTimer(window_, kScriptStartupTimer, 5000, nullptr) ||
+          FAILED(views_[2].core->Navigate(Utf8ToWide(pages_[3]->url()).c_str())))
+        FinishScriptStartup(false);
     }
+  }
+  void FinishScriptStartup(bool ready) {
+    if (!script_startup_pending_) return;
+    script_startup_pending_ = false;
+    KillTimer(window_, kScriptStartupTimer);
+    if (closing_ || failed_) return;
+    Check(views_[2].core->Navigate(Utf8ToWide(pages_[0]->url()).c_str()));
+    if (BrowsingAvailable()) {
+      const auto current = GameSource(0);
+      if (current.empty() || current == L"about:blank") OpenHome(false);
+    } else Check(views_[0].core->Navigate(Utf8ToWide(pages_[3]->url()).c_str()));
+    if (!ready) Notice(L"书签与汉化尚未就绪，可从三点菜单打开「书签与汉化」查看设置。");
+  }
+  void ReloadScriptPages() {
+    if (!BrowsingAvailable()) return;
+    bool skipped = false;
+    for (size_t index = 0; index < views_.size(); ++index) {
+      if (!gbrowser::webview::GameSurface(index) || settings_tabs_[index] != SettingsTab::None || !views_[index].core) continue;
+      const auto url = WideToUtf8(GameSource(index));
+      if (!IsGbfPageUrl(url) || IsGbfLoginUrl(url)) continue;
+      // Preserve the opener document until its authentication popup has completed.
+      if ((index == 0 && (login_window_ || login_pending_)) || FAILED(views_[index].core->Reload())) skipped = true;
+    }
+    if (skipped) Notice(L"开关已保存，部分游戏页需在方便时手动刷新。");
   }
   void LoadComponent(size_t index) {
     const bool registered = extensions_[index] != nullptr;
@@ -1501,6 +1555,20 @@ class Host {
     const auto target = WideToUtf8(ComText([&](LPWSTR* value) { return args->get_Uri(value); }));
     const auto source_page = role == 1 ? bound_tarou_ : pages_[2];
     if (!source_page || !source_page->AllowsPage(source)) return;
+    if (role == 1 && gbrowser::webview::TarouReleaseLink(target)) {
+      BOOL gesture = FALSE;
+      ComPtr<ICoreWebView2NewWindowRequestedEventArgs3> detail;
+      ComPtr<ICoreWebView2FrameInfo> frame;
+      ComPtr<ICoreWebView2FrameInfo2> frame_info;
+      COREWEBVIEW2_FRAME_KIND kind{};
+      if (panes_.tarou && SUCCEEDED(args->get_IsUserInitiated(&gesture)) && gesture &&
+          SUCCEEDED(args->QueryInterface(IID_PPV_ARGS(&detail))) &&
+          SUCCEEDED(detail->get_OriginalSourceFrameInfo(&frame)) && frame && SUCCEEDED(frame.As(&frame_info)) &&
+          SUCCEEDED(frame_info->get_FrameKind(&kind)) && kind == COREWEBVIEW2_FRAME_KIND_MAIN_FRAME &&
+          WideToUtf8(ComText([&](LPWSTR* text) { return frame->get_Source(text); })) == source)
+        StartBrowserUpdate(true);
+      return;
+    }
     // Original helper registry only, checked against its retained source files.
     // Arbitrary web links, debug windows and nested popups are not capabilities.
     auto page = pages_[role]->Auxiliary(target);
@@ -1848,7 +1916,7 @@ class Host {
     if (closing_ || failed_ || !proxy_verified_ || login_window_) return;
     for (const size_t index : {active_, kLeftGame}) {
       if (index == kLeftGame && !panes_.dual) continue;
-      if (!gbrowser::webview::GameSurface(index) || settings_tabs_[index] || !views_[index].core) continue;
+      if (!gbrowser::webview::GameSurface(index) || settings_tabs_[index] != SettingsTab::None || !views_[index].core) continue;
       LPWSTR source = nullptr;
       const auto result = views_[index].core->get_Source(&source);
       const auto url = source ? WideToUtf8(source) : std::string{};
@@ -2197,13 +2265,13 @@ class Host {
     const bool was_docked = panes_.tarou && !panes_.tarou_detached;
     if (!visible) {
       if (views_[1].controller) views_[1].Visible(FALSE);
-      for (const auto control : {tarou_title_, buttons_[10], buttons_[11]}) ShowWindow(control, SW_HIDE);
+      for (const auto control : {tarou_title_, buttons_[18], buttons_[10], buttons_[11]}) ShowWindow(control, SW_HIDE);
     }
     if (!visible && tarou_window_) {
       SaveTarouPlacement();
       views_[1].Visible(FALSE);
       views_[1].Reparent(tarou_frame_);
-      for (const auto control : {tarou_title_, buttons_[10], buttons_[11]}) SetParent(control, window_);
+      for (const auto control : {tarou_title_, buttons_[18], buttons_[10], buttons_[11]}) SetParent(control, window_);
       DestroyTarouWindow(); // Visibility and the user's floating preference are independent.
     }
     CancelSplit(); panes_.tarou = visible; ResizeTarouDock(before, was_docked); Layout(); SavePanes();
@@ -2232,7 +2300,7 @@ class Host {
     if (!tarou_window_) throw std::runtime_error("无法创建太郎独立窗口");
     views_[1].Visible(FALSE);
     views_[1].Reparent(tarou_window_);
-    for (const auto control : {tarou_title_, buttons_[10], buttons_[11]}) SetParent(control, tarou_window_);
+    for (const auto control : {tarou_title_, buttons_[18], buttons_[10], buttons_[11]}) SetParent(control, tarou_window_);
     if (tarou_window_file_->bytes()) {
       const auto& saved = tarou_window_state_;
       WINDOWPLACEMENT placement{}; placement.length = sizeof(placement); placement.showCmd = SW_SHOWNORMAL;
@@ -2263,7 +2331,7 @@ class Host {
       SaveTarouPlacement();
       views_[1].Visible(FALSE);
       views_[1].Reparent(tarou_frame_);
-      for (const auto control : {tarou_title_, buttons_[10], buttons_[11]}) SetParent(control, window_);
+      for (const auto control : {tarou_title_, buttons_[18], buttons_[10], buttons_[11]}) SetParent(control, window_);
       panes_.tarou_detached = false; DestroyTarouWindow();
     } else { panes_.tarou_detached = true; EnsureTarouWindow(); }
     ResizeTarouDock(before, was_docked); Layout(); SavePanes();
@@ -2273,8 +2341,9 @@ class Host {
     // The title must never paint underneath its sibling action buttons.
     PositionControl(tarou_title_, header.title);
     PositionControl(buttons_[10], header.close);
+    PositionControl(buttons_[18], header.update);
     PositionControl(buttons_[11], header.pin);
-    for (const auto control : {tarou_title_, buttons_[10], buttons_[11]}) {
+    for (const auto control : {tarou_title_, buttons_[18], buttons_[10], buttons_[11]}) {
       SetWindowPos(control, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
       ShowWindow(control, panes_.tarou ? SW_SHOWNA : SW_HIDE);
       InvalidateRect(control, nullptr, FALSE);
@@ -2402,7 +2471,7 @@ class Host {
   void UpdateAddress() {
     if (!address_) return;
     updating_address_ = true;
-    SendMessageW(address_, EM_SETREADONLY, settings_tabs_[active_], 0);
+    SendMessageW(address_, EM_SETREADONLY, settings_tabs_[active_] != SettingsTab::None, 0);
     auto text = drafts_[active_] ? draft_text_[active_] : views_[active_].core ?
         ComText([&](LPWSTR* value) { return views_[active_].core->get_Source(value); }) : L"about:blank";
     SetWindowTextW(address_, text.c_str());
@@ -2414,11 +2483,11 @@ class Host {
     active_ = index; RebuildTabs(); UpdateAddress(); Layout();
     if (focus) FocusActive();
   }
-  void OpenSettingsTab() {
+  void OpenSettingsTab(SettingsTab settings) {
     // Settings close independently of the private observation/target-binding
     // controller. Never expose/reload it as a tab or reinitialize defaults.
-    for (auto index : tab_order_) if (settings_tabs_[index]) { SelectTab(index); return; }
-    NewTab(true);
+    for (auto index : tab_order_) if (settings_tabs_[index] == settings) { SelectTab(index); return; }
+    NewTab(settings);
   }
   bool OpenBookmark(size_t index, ICoreWebView2* sender, ICoreWebView2NewWindowRequestedEventArgs* args) {
     ComPtr<ICoreWebView2NewWindowRequestedEventArgs2> named;
@@ -2448,7 +2517,7 @@ class Host {
     }
     auto bookmark = std::make_shared<BookmarkRequest>(BookmarkRequest{
         std::make_shared<WindowRequest>(args), {index, view_generations_[index]}, navigation_epochs_[index], source});
-    NewTab(false, std::move(bookmark)); return true;
+    NewTab(SettingsTab::None, std::move(bookmark)); return true;
   }
   bool BookmarkCurrent(const BookmarkRequest& request) const {
     return BrowsingAvailable() && bound_game_id_ &&
@@ -2456,7 +2525,7 @@ class Host {
         navigation_epochs_[request.origin.index] == request.navigation_epoch &&
         WideToUtf8(ComText([&](LPWSTR* text) { return views_[request.origin.index].core->get_Source(text); })) == request.source;
   }
-  void NewTab(bool settings = false, std::shared_ptr<BookmarkRequest> bookmark = {}) {
+  void NewTab(SettingsTab settings = SettingsTab::None, std::shared_ptr<BookmarkRequest> bookmark = {}) {
     if (closing_ || failed_ || loaded_ != 4) return;
     const auto ticket = tab_slots_.Reserve();
     if (!ticket) { Notice(L"最多同时打开8个页面；请先关闭一个普通标签"); return; }
@@ -2464,7 +2533,8 @@ class Host {
     view_generations_[index] = ticket->generation;
     settings_tabs_[index] = settings;
     ++favicon_epochs_[index]; theme_.ClearTabIcon(index);
-    titles_[index] = settings ? L"ZeroOmega设置" : L"新标签";
+    titles_[index] = settings == SettingsTab::Proxy ? L"ZeroOmega设置" :
+        settings == SettingsTab::Scripts ? L"书签与汉化" : L"新标签";
     drafts_[index] = false; draft_text_[index].clear();
     tab_order_.push_back(index);
     if (bookmark) RebuildTabs(); else SelectTab(index, false);
@@ -2496,11 +2566,15 @@ class Host {
                   // web contents before completing the deferral.
                   Check(bookmark->window->args->put_NewWindow(views_[ticket.index].core.Get()));
                   ConfigureResources(ticket.index);
-                } else Check(views_[ticket.index].core->Navigate(settings_tabs_[ticket.index] ?
-                    Utf8ToWide(pages_[0]->url()).c_str() : L"about:blank"));
+                } else {
+                  const auto page = settings_tabs_[ticket.index];
+                  const auto url = page == SettingsTab::None ? L"about:blank" :
+                      Utf8ToWide(pages_[page == SettingsTab::Proxy ? 0 : 3]->url());
+                  Check(views_[ticket.index].core->Navigate(url.c_str()));
+                }
                 if (!bookmark && active_ == ticket.index) {
                   UpdateAddress();
-                  if (settings_tabs_[ticket.index]) FocusActive();
+                  if (settings_tabs_[ticket.index] != SettingsTab::None) FocusActive();
                   else { SetFocus(address_); SendMessageW(address_, EM_SETSEL, 0, -1); }
                 }
               });
@@ -2543,7 +2617,7 @@ class Host {
     Layout();
   }
   void SubmitAddress() {
-    if (closing_ || failed_ || !views_[active_].core || settings_tabs_[active_]) return;
+    if (closing_ || failed_ || !views_[active_].core || settings_tabs_[active_] != SettingsTab::None) return;
     auto text = WindowText(address_);
     const auto first = text.find_first_not_of(L" ");
     if (first == std::wstring::npos) return;
@@ -2656,7 +2730,8 @@ class Host {
     const auto header = gbrowser::webview::HeaderGeometry(panel, Dpi());
     if (!panes_.tarou_detached) {
       move(tarou_title_, header.title); move(buttons_[10], header.close); move(buttons_[11], header.pin);
-      for (const auto control : {tarou_title_, buttons_[10], buttons_[11]}) ShowControl(control, panes_.tarou);
+      move(buttons_[18], header.update);
+      for (const auto control : {tarou_title_, buttons_[18], buttons_[10], buttons_[11]}) ShowControl(control, panes_.tarou);
     }
     panel.y += px(40); panel.height = (std::max)(0, panel.height - px(40));
     move(tarou_frame_, panel); ShowControl(tarou_frame_, panes_.tarou && !panes_.tarou_detached);
@@ -2797,9 +2872,46 @@ class Host {
   void RefreshProfileTitle() {
     if (!window_) return;
     const auto title = std::wstring(L"StarryFish · ") + profiles_->Find(active_profile_).name +
-        (mode_ == RunMode::Offline ? L" · 离线验证" : L"") + capture_.Label();
+        (mode_ == RunMode::Offline ? L" · 离线验证" : L"") + capture_.Label() +
+        (browser_update_ ? (browser_update_->tarou() ? L" · 正在检查太郎更新…" : L" · 正在检查 StarryFish 更新…") : L"");
     SetWindowTextW(window_, title.c_str());
     SetWindowTextW(buttons_[0], title.c_str());
+  }
+  void StartBrowserUpdate(bool tarou) {
+    if (closing_ || transfer_busy_) return;
+    if (browser_update_) { Notice(L"更新检查正在进行中"); return; }
+    if (!catalogue_->installed() || profile_leaf_ != L"UserData") {
+      Notice(L"请在已安装的 StarryFish 中使用更新功能"); return;
+    }
+    try {
+      if (!SetTimer(window_, kBrowserUpdateTimer, 200, nullptr)) throw std::runtime_error("update timer");
+      auto update = std::make_unique<gbrowser::webview::BrowserUpdateProcess>();
+      update->Start(root_, installation_state_, tarou);
+      browser_update_ = std::move(update);
+      RefreshProfileTitle();
+    } catch (...) {
+      KillTimer(window_, kBrowserUpdateTimer);
+      browser_update_.reset();
+      Notice(L"无法启动此安装的更新程序。请在原安装位置运行 StarryFish 官方 Windows 安装器后重试。");
+    }
+  }
+  void PollBrowserUpdate() {
+    if (!browser_update_ || closing_) return;
+    if (const auto code = browser_update_->ExitCode()) {
+      const bool tarou = browser_update_->tarou();
+      KillTimer(window_, kBrowserUpdateTimer);
+      browser_update_.reset();
+      RefreshProfileTitle();
+      if (*code == 10) Notice(tarou ? L"太郎已是最新版本" : L"StarryFish 已是最新 Windows 版本");
+      else if (*code != 1 && *code != 11) Notice(L"更新程序提前退出，请重新检查更新");
+      return;
+    }
+    if (!browser_update_->Ready() || transfer_busy_ || notice_open_ || !IsWindowEnabled(window_)) return;
+    if (browser_update_->AcceptClose()) {
+      KillTimer(window_, kBrowserUpdateTimer);
+      update_close_ = true;
+      Close();
+    }
   }
   gbrowser::webview::transfer::JsonObject ProfileSnapshot() {
     using namespace gbrowser::webview;
@@ -2996,6 +3108,7 @@ class Host {
   }
   void Action(int id) {
     if (closing_ || transfer_busy_) return;
+    if (id == kGetUpdate) { StartBrowserUpdate(false); return; }
     if (id == kCharacterKeys) {
       CancelCharacterSwitch();
       if (!shortcut_dialog_) shortcut_dialog_ = std::make_unique<gbrowser::webview::ShortcutDialog>(theme_,
@@ -3122,6 +3235,7 @@ class Host {
         AppendMenuW(menu, MF_STRING, kProfiles, L"用户资料");
         AppendMenuW(menu, MF_STRING, kNewTab, L"新建标签\tCtrl+T");
         AppendMenuW(menu, MF_STRING, kProxySettings, L"ZeroOmega设置");
+        AppendMenuW(menu, MF_STRING, kExtensions, L"书签与汉化");
         AppendMenuW(menu, MF_STRING, kDownloads, L"下载");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
       }
@@ -3147,6 +3261,7 @@ class Host {
       AppendMenuW(menu, MF_STRING | (!browser_layout_ ? MF_CHECKED : 0), kLayout1, L"布局1 · 紧凑侧栏");
       AppendMenuW(menu, MF_STRING | (browser_layout_ ? MF_CHECKED : 0), kLayout2, L"布局2 · 经典浏览器");
       AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+      AppendMenuW(menu, MF_STRING, kGetUpdate, L"获取更新");
       AppendMenuW(menu, MF_STRING, kExit, L"关闭Gbrowser");
       AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
       AppendMenuW(menu, MF_STRING | (cache_enabled_ ? MF_CHECKED : 0), kCacheToggle, L"本地静态资源缓存");
@@ -3178,13 +3293,14 @@ class Host {
       return;
     }
     if (id == kNewTab) { NewTab(); return; }
-    if (id == kProxySettings) { OpenSettingsTab(); return; }
+    if (id == kProxySettings) { OpenSettingsTab(SettingsTab::Proxy); return; }
     if (id == kDownloads) { OpenDownloads(); return; }
     if (id == kDual) { ToggleDual(); return; }
     if (id == kLink) { CopyPrimaryToSecondary(); return; }
     if (id == kDetach) { DetachArcarum(); return; }
     if (id == kTarouClose) { SetTarou(false); return; }
     if (id == kTarouDetach) { DetachTarou(); return; }
+    if (id == kTarouUpdate && panes_.tarou) { StartBrowserUpdate(true); return; }
     if (id == kSecondaryMenu) {
       if (IsZoomed(window_)) { Notice(L"请先还原窗口，再调整副窗口侧栏宽度"); return; }
       UpdateSecondaryMenu(!panes_.secondary_menu_hidden, MeasuredSecondaryWidth(kLeftGame)); return;
@@ -3203,10 +3319,7 @@ class Host {
       panes_.moba_visible = !panes_.moba_visible;
       ChangeWindowWidth(change * columns); SavePanes(); return;
     }
-    if (id == kExtensions) {
-      MessageBoxW(window_, L"已自动加载：ZeroOmega、太郎、肉鸽、内置书签与汉化。\n\nZeroOmega设置由代理菜单打开。两个助手的更新为：关闭StarryFish，覆盖组件目录，再运行同构建安装器的重新加载入口。\n不自动覆盖资料或重新启用已停用扩展。",
-          L"StarryFish 指定组件", MB_OK | MB_ICONINFORMATION); return;
-    }
+    if (id == kExtensions) { OpenSettingsTab(SettingsTab::Scripts); return; }
     if (id == kProxy) {
       ReadProxyMenu();return;
     }
@@ -3230,16 +3343,16 @@ class Host {
     if (id == kTarou) SetTarou(!panes_.tarou);
     else SetArcarum(!panes_.arcarum);
   }
-  void OpenHome(bool focus = true) {
+  void OpenHome(bool select = true) {
     timings_.Mark("game-home-navigation-started");
 
-    SelectTab(0, focus);
+    if (select) SelectTab(0);
     Check(views_[0].core->Navigate(Utf8ToWide(GbfHomeUrl()).c_str()));
   }
   void CopyCurrentLink() {
     // Actual active page, never an unsubmitted draft, auth popup or hidden
     // control URL. Clipboard ownership transfers only on successful publication.
-    if (settings_tabs_[active_] || !views_[active_].core) { Notice(L"当前没有可复制的网页链接"); return; }
+    if (settings_tabs_[active_] != SettingsTab::None || !views_[active_].core) { Notice(L"当前没有可复制的网页链接"); return; }
     const auto source = ComText([&](LPWSTR* value) { return views_[active_].core->get_Source(value); });
     const auto url = WideToUtf8(source);
     if ((url != "about:blank" && !IsBrowserNetworkUrl(url)) || IsGbfLoginUrl(url)) {
@@ -3270,6 +3383,11 @@ class Host {
   }
   void Close() {
     if (closing_) { Drain(); return; }
+    if (browser_update_ && !update_close_) {
+      browser_update_->Cancel();
+      KillTimer(window_, kBrowserUpdateTimer);
+      browser_update_.reset();
+    }
     if (transfer_busy_) { transfer_close_requested_ = true; if (profile_transfer_) profile_transfer_->Cancel(); return; }
     dual_transition_.Cancel();
     CancelCharacterSwitch();
@@ -3604,17 +3722,17 @@ class Host {
   }
   void PaintButton(const DRAWITEMSTRUCT& draw) const {
     using gbrowser::webview::UiIcon;
-    const std::array<UiIcon, 18> icons{UiIcon::Profile, UiIcon::Proxy, UiIcon::Tarou, UiIcon::Arcarum,
+    const std::array<UiIcon, 19> icons{UiIcon::Profile, UiIcon::Proxy, UiIcon::Tarou, UiIcon::Arcarum,
         UiIcon::Dual, UiIcon::Copy, UiIcon::Components, UiIcon::More, UiIcon::Arrow, UiIcon::Detach, UiIcon::Close, UiIcon::Detach,
         UiIcon::Minimize, IsZoomed(window_) ? UiIcon::Restore : UiIcon::Maximize, UiIcon::Close,
-        UiIcon::Reload, UiIcon::Plus, UiIcon::Keyboard};
+        UiIcon::Reload, UiIcon::Plus, UiIcon::Keyboard, UiIcon::None};
     const auto found = std::find(buttons_.begin(), buttons_.end(), draw.hwndItem);
     if (found == buttons_.end()) { theme_.Button(draw, font_, UiIcon::Detach); return; }
     const auto i = static_cast<size_t>(found - buttons_.begin());
     const bool selected = (i == 2 && panes_.tarou) || (i == 3 && panes_.arcarum) || (i == 4 && panes_.dual) ||
         (i == 11 && panes_.tarou_detached) || (i == 17 && character_enabled_);
     const bool profile_icon_only = i == 0 && draw.rcItem.right - draw.rcItem.left < UiPixels(80, Dpi());
-    theme_.Button(draw, font_, icons[i], false, selected, i != 0 || profile_icon_only, 0, i != 8);
+    theme_.Button(draw, font_, icons[i], false, selected, (i != 0 && i != 18) || profile_icon_only, 0, i != 8);
   }
   static LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
     auto host = reinterpret_cast<Host*>(GetWindowLongPtrW(window, GWLP_USERDATA));
@@ -3858,6 +3976,8 @@ class Host {
       return DefWindowProcW(window, message, wparam, lparam); // release foreground input resources
     }
     if (message == WM_TIMER) {
+      if (wparam == kScriptStartupTimer) { host->Guard([&] { host->FinishScriptStartup(false); }); return 0; }
+      if (wparam == kBrowserUpdateTimer) { host->PollBrowserUpdate(); return 0; }
       if (wparam == 14) { KillTimer(window, 14); if (host->profile_transfer_) host->profile_transfer_->Cancel(); return 0; }
       if (wparam == gbrowser::webview::kModelReleaseTimer) {
         const auto observed = host->model_gesture_epoch_;
@@ -3892,10 +4012,12 @@ class Host {
       }
       info->ptMinTrackSize = {host->MinimumWindowWidth(), UiPixels(520, host->Dpi())}; return 0;
     }
-    if (message == WM_DESTROY) { PostQuitMessage(host->failed_ && !host->return_profile_ ? 3 : 0); return 0; }
+    if (message == WM_DESTROY) { PostQuitMessage(host->failed_ && !host->return_profile_ && !host->update_close_ ? 3 : 0); return 0; }
     return DefWindowProcW(window, message, wparam, lparam);
   }
   gbrowser::webview::CallbackGate callbacks_, lifecycle_callbacks_;
+  std::unique_ptr<gbrowser::webview::BrowserUpdateProcess> browser_update_;
+  bool update_close_ = false;
   gbrowser::webview::ModelPointer model_pointer_;
   bool model_enabled_ = false;
   unsigned model_epoch_ = 0, model_gesture_epoch_ = 0;
@@ -3982,7 +4104,9 @@ class Host {
   gbrowser::webview::TabSlots tab_slots_;
   std::vector<size_t> tab_order_{0};
   std::array<std::wstring, gbrowser::webview::TabSlots::kViewCount> titles_{}, draft_text_{};
-  std::array<bool, gbrowser::webview::TabSlots::kViewCount> drafts_{}, settings_tabs_{};
+  std::array<bool, gbrowser::webview::TabSlots::kViewCount> drafts_{};
+  std::array<SettingsTab, gbrowser::webview::TabSlots::kViewCount> settings_tabs_{};
+  bool script_startup_pending_ = false;
   gbrowser::webview::TabPointerClose tab_close_;
   gbrowser::webview::SplitPointerGesture split_;
   gbrowser::webview::SplitPointerGesture helper_split_;
@@ -4004,7 +4128,7 @@ class Host {
   HWND tabs_ = nullptr, tabs_tip_ = nullptr, divider_ = nullptr;
   int tooltip_tab_ = -1;
   HFONT font_ = nullptr;
-  std::array<HWND, 18> buttons_{};
+  std::array<HWND, 19> buttons_{};
   HANDLE browser_process_ = nullptr;
   UINT32 browser_pid_ = 0;
   std::unique_ptr<gbrowser::webview::ProxyPreference> proxy_preference_;

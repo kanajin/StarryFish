@@ -130,6 +130,7 @@ int wmain(int argc,wchar_t** argv) {
       button(L"最大化",UiIcon::Maximize,top.maximize);
       button(L"关闭浏览器",UiIcon::Close,top.close);
       button(L"关闭太郎",UiIcon::Close,header.close);
+      button(L"更新",UiIcon::None,header.update,false,false);
       button(L"拆出太郎",UiIcon::Detach,header.pin);
       button(L"同步一次",UiIcon::Arrow,{panes.link.x,panes.link.y+(panes.link.height-scale(40))/2,scale(40),scale(40)},false,true,false);
       Gdiplus::Bitmap image(bitmap,nullptr);

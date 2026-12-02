@@ -12,6 +12,8 @@ add_executable(NativeSourceChecks checks/directory_pin.cpp src/directory_pin.cpp
 target_sources(NativeSourceChecks PRIVATE checks/dual_transition.cpp checks/shutdown.cpp checks/character_shortcuts.cpp)
 add_executable(UiThemePreview checks/ui_theme_preview.cpp src/shortcut_dialog.cpp)
 target_sources(GbrowserWebView2 PRIVATE src/resource_cache.cpp src/profile_transfer.cpp src/profile_transfer_browser.cpp)
+target_sources(GbrowserWebView2 PRIVATE src/browser_update.cpp)
+target_sources(NativeSourceChecks PRIVATE src/browser_update.cpp)
 target_sources(NativeSourceChecks PRIVATE src/profile_transfer.cpp checks/profile_transfer.cpp)
 target_sources(GbrowserWebView2 PRIVATE src/network_capture.cpp src/capture_mcp.cpp)
 target_sources(NativeSourceChecks PRIVATE src/network_capture.cpp src/capture_mcp.cpp checks/network_capture.cpp)
