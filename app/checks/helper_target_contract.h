@@ -19,7 +19,7 @@ inline void HelperTargetContract() {
 
   Require(!helper::NeedsHelperTargetNavigation(7,7,true),"bound helper was reloaded");
   Require(helper::NeedsHelperTargetNavigation(0,7,false),"new helper was not loaded");
-  for(const auto pair:{std::pair{7,8},std::pair{0,0},std::pair{0,7}}) {
+  for (const auto& pair : {std::pair{7,8}, std::pair{0,0}, std::pair{0,7}}) {
     bool rejected=false;try{helper::NeedsHelperTargetNavigation(pair.first,pair.second,true);}catch(...){rejected=true;}
     Require(rejected,"changed/unbound target was accepted");
   }
