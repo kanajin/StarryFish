@@ -1,5 +1,7 @@
 #include "model_view.h"
 #include "include/cef_parser.h"
+#include "include/base/cef_callback.h"
+#include "include/wrapper/cef_closure_task.h"
 #include <random>
 #include <sstream>
 
@@ -27,10 +29,16 @@ bool ModelView::Start() {
     auto p = CefDictionaryValue::Create();
     p->SetInt("width",view.CssWidth()); p->SetInt("height",view.CssHeight());
     p->SetDouble("deviceScaleFactor",model::Scale); p->SetBool("mobile",false);
-    pane.pending = host->ExecuteDevToolsMethod(0,"Emulation.setDeviceMetricsOverride",p);
+    pane.pending = Send(pane,"Emulation.setDeviceMetricsOverride",p);
     if (!pane.pending) return false;
   }
   return true;
+}
+int ModelView::Send(Pane& pane, const char* method, CefRefPtr<CefDictionaryValue> params) {
+  sending_ = true;
+  const auto id = pane.browser->GetHost()->ExecuteDevToolsMethod(0,method,params);
+  sending_ = false;
+  return id;
 }
 int ModelView::Mouse(bool pressed) {
   auto browser = panes_[0].browser;
@@ -39,7 +47,7 @@ int ModelView::Mouse(bool pressed) {
   p->SetString("type",pressed ? "mousePressed" : "mouseReleased");
   p->SetDouble("x",x_); p->SetDouble("y",y_);
   p->SetString("button","left"); p->SetInt("buttons",pressed ? 1 : 0); p->SetInt("clickCount",1);
-  return browser->GetHost()->ExecuteDevToolsMethod(0,"Input.dispatchMouseEvent",p);
+  return Send(panes_[0],"Input.dispatchMouseEvent",p);
 }
 void ModelView::ReleasePress() {
   if (!pressed_) return;
@@ -79,7 +87,7 @@ void ModelView::Command(const std::string& request) {
       auto p = CefDictionaryValue::Create();
       p->SetString("format","png"); p->SetBool("fromSurface",true);
       p->SetBool("captureBeyondViewport",false);
-      pane.pending = pane.browser->GetHost()->ExecuteDevToolsMethod(0,"Page.captureScreenshot",p);
+      pane.pending = Send(pane,"Page.captureScreenshot",p);
       if (!pane.pending) { failed_ = true; return; }
     }
     return;
@@ -123,6 +131,16 @@ void ModelView::Complete() {
 }
 void ModelView::OnDevToolsMethodResult(CefRefPtr<CefBrowser> browser, int id, bool ok,
                                       const void* data, size_t size) {
+  // Browser-side methods may answer reentrantly before CEF returns the ID.
+  if (sending_) {
+    if (size > 12*1024*1024) { failed_=true; return; }
+    std::string copy(data ? static_cast<const char*>(data) : "", data ? size : 0);
+    if (!CefPostTask(TID_UI, base::BindOnce([](CefRefPtr<ModelView> owner, CefRefPtr<CefBrowser> source,
+                                               int method, bool success, std::string response) {
+      owner->OnDevToolsMethodResult(source,method,success,response.data(),response.size());
+    }, CefRefPtr<ModelView>(this),browser,id,ok,std::move(copy)))) failed_=true;
+    return;
+  }
   for (auto& pane : panes_) {
     if (!pane.pending || id != pane.pending || !pane.browser || !pane.browser->IsSame(browser)) continue;
     pane.pending = 0;

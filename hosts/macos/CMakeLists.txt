@@ -77,7 +77,7 @@ add_executable(ProductUpdateChecks checks/product_update.cpp)
 target_link_libraries(ProductUpdateChecks PRIVATE starryfish_updater)
 add_test(NAME product-update COMMAND ProductUpdateChecks)
 add_library(starryfish_transfer STATIC src/profile_transfer.mm)
-target_link_libraries(starryfish_transfer PUBLIC starryfish_policy starryfish_backup starryfish_components
+target_link_libraries(starryfish_transfer PUBLIC starryfish_policy starryfish_closed_storage
                       "-framework Cocoa" "-framework UniformTypeIdentifiers")
 foreach(target StarryFish StarryFishShellSmoke)
   add_executable(${target} src/app_main.mm src/shell.mm src/proxy_controller.cpp src/helper_document.cpp src/browser_identity.cpp src/skill_overlay.mm src/game_input.mm)

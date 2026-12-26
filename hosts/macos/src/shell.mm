@@ -180,6 +180,7 @@ bool ConfirmLeave(Shell*,bool,CefRefPtr<CefJSDialogCallback>);
 Shell* active = nullptr;
 bool restart_requested = false;
 std::shared_ptr<PreparedUpdate> requested_update;
+std::shared_ptr<ExportRequest> requested_export;
 bool cleanup_requested = false;
 bool cleanup_cancellation_requested = false;
 std::filesystem::path cleanup_remnant_requested;
@@ -1417,6 +1418,10 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
         if(helper_restart_)restart_requested=true;
         if (!exit_code && !restart_requested && !cleanup_on_close_ && cleanup_remnant_.empty())
           requested_update = std::move(pending_update_);
+        if (!exit_code && !restart_requested && !cleanup_on_close_ && cleanup_remnant_.empty() && pending_export_) {
+          requested_export = std::move(pending_export_);
+          restart_requested = true;
+        }
         if(cleanup_on_close_){cleanup_requested=true;restart_requested=false;}
         if(!cleanup_remnant_.empty()){cleanup_remnant_requested=cleanup_remnant_;cleanup_cancellation_requested=cleanup_cancellation_;restart_requested=false;}
       } catch (...) { exit_code = 2; }
@@ -1488,7 +1493,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     controls_[Back]->SetEnabled(tab->browser && (history || tab->browser->CanGoBack()));
     controls_[Forward]->SetEnabled(tab->browser && (history || tab->browser->CanGoForward()));
   }
-  void CancelClose() { pending_update_.reset(); pending_scripts_.reset(); const bool was_closing=closing_;cleanup_remnant_.clear();cleanup_cancellation_=false;cleanup_on_close_=false;closing_ = false; middle_pressed_=0; switch_profile_.clear();helper_restart_=false; for (auto& [id, tab] : tabs_) {tab.closing = false;UpdateCacheView(tab);} if(was_closing && proxy_)proxy_->DocumentReady();UpdateCacheNetwork(); }
+  void CancelClose() { pending_export_.reset(); pending_update_.reset(); pending_scripts_.reset(); const bool was_closing=closing_;cleanup_remnant_.clear();cleanup_cancellation_=false;cleanup_on_close_=false;closing_ = false; middle_pressed_=0; switch_profile_.clear();helper_restart_=false; for (auto& [id, tab] : tabs_) {tab.closing = false;UpdateCacheView(tab);} if(was_closing && proxy_)proxy_->DocumentReady();UpdateCacheNetwork(); }
   void CloseTabId(int id) {
 #ifdef STARRYFISH_SHELL_SMOKE
     std::cout<<"SHELL diagnostic_close_tab="<<id<<std::endl;
@@ -3018,7 +3023,30 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
       state.dark = dark_; state.alternate = alternate_; state.hide_loading = hide_loading_;
       state.cache = cache_enabled_; state.skill = skill_enabled_; state.scripts = options_.scripts.enabled;
       state.keys = bindings_; state.proxy = proxy_->preference();
-      auto result = TransferDialog(*options_.profiles, state, importing, available);
+      HelperIds helpers;
+      for (size_t i=0; i<helpers.size(); ++i)
+        if (!helper_origins_[i].empty()) helpers[i] = helper_origins_[i].substr(19);
+      if (!importing) {
+        auto choose = [[[NSAlert alloc] init] autorelease];
+        choose.messageText = @"选择导出范围";
+        choose.informativeText = @"含组件的导出需要先关闭浏览器，随后选择文件并设置密码。导出或取消后将自动重新打开。仅导出宿主设置无需重启。";
+        [choose addButtonWithTitle:@"含组件和书签"]; [choose addButtonWithTitle:@"仅宿主设置"];
+        [choose addButtonWithTitle:@"取消"];
+        const auto choice = [choose runModal];
+        if (!available()) return;
+        if (choice == NSAlertFirstButtonReturn) {
+          const auto& selected = options_.profiles->selected();
+          for (const auto& item : options_.profiles->profiles()) if (item.id==selected) {
+            pending_export_ = std::make_shared<ExportRequest>(ExportRequest{
+                selected,helpers,EncodeProfile(item.name,state)});
+            CloseAll(false);
+            return;
+          }
+          throw StorageFailure();
+        }
+        if (choice != NSAlertSecondButtonReturn) return;
+      }
+      auto result = TransferDialog(*options_.profiles, state, importing, available, helpers);
       if (!result.completed || closing_) return;
       if (!importing) { Alert(@"加密资料已保存。请将迁移密码单独保管。"); return; }
       auto dialog = [[[NSAlert alloc] init] autorelease];
@@ -3030,7 +3058,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
         CloseAll(false);
       }
     } catch (...) {
-      Alert(importing ? @"导入未完成。请检查迁移密码、文件和新资料名称。原资料未改动。" :
+      Alert(importing ? @"导入未完成。请检查密码、文件和新资料名称。若缺少源资料中的助手，请先安装或取消恢复组件配置。原资料未改动。" :
                         @"导出未完成。请检查设置、密码及保存位置，选择尚不存在的本地文件。");
     }
   }
@@ -3987,6 +4015,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
 #endif
   std::unique_ptr<AtomicState> update_setting_;
   std::shared_ptr<PreparedUpdate> pending_update_;
+  std::shared_ptr<ExportRequest> pending_export_;
   bool checking_preview_ = false, auto_preview_ = false;
   bool helper_installing_=false,helper_close_requested_=false,helper_force_close_=false,helper_restart_=false;
   bool helper_storage_failed_=false;
@@ -4183,6 +4212,7 @@ CefRefPtr<CefApp> MakeShell(ShellOptions options) { return new ShellApp(std::mov
 void CloseShell() { if(active) active->CloseAll(false); }
 bool ShellNativeEvent(void* event) { return active && active->NativeEvent((__bridge NSEvent*)event); }
 bool ShellRestartRequested() { return restart_requested; }
+std::shared_ptr<ExportRequest> TakeShellExport() { return std::move(requested_export); }
 std::shared_ptr<PreparedUpdate> TakeShellUpdate() { return std::move(requested_update); }
 bool ShellCleanupRequested() { return cleanup_requested; }
 bool ShellCleanupCancellationRequested() { return cleanup_cancellation_requested; }

@@ -35,7 +35,8 @@ int main(int argc, char** argv) {
   umask(0077);
   @autoreleasepool {
 #ifndef STARRYFISH_SHELL_SMOKE
-    // CLI mode must return before opening a profile, loading CEF or creating NSApplication.
+    if (argc==2 && std::strcmp(argv[1],"--export-closed-settings")==0) return InteractiveExportReader();
+    // MCP mode must return before opening a profile, loading CEF or creating NSApplication.
     if(argc==4 && std::strcmp(argv[1],"--capture-mcp")==0 && std::strcmp(argv[2],"--browser-pid")==0) {
       int pid=0;const auto end=argv[3]+std::strlen(argv[3]);
       const auto parsed=std::from_chars(argv[3],end,pid);
@@ -262,6 +263,16 @@ int main(int argc, char** argv) {
     }
     options = {};
     // No running CEF instance or profile catalogue lock during the exchange.
+    if (auto request = TakeShellExport(); request && !result && restart) {
+      bool exported = false;
+      try { exported = RunExportReader(*request); } catch (...) {}
+      if (!exported) {
+        auto alert = [[[NSAlert alloc] init] autorelease];
+        alert.messageText = @"加密导出未完成";
+        alert.informativeText = @"请检查密码、文件位置和组件存储是否可用。原资料已保留，关闭提示后将重新打开浏览器。";
+        [alert runModal];
+      }
+    }
     auto update = TakeShellUpdate();
     if (update && !result && !restart) {
       if (InstallAndReopen(update)) return 0;

@@ -30,6 +30,8 @@ CefRefPtr<CefApp> MakeShell(ShellOptions options);
 void CloseShell();
 bool ShellNativeEvent(void* event);
 bool ShellRestartRequested();
+struct ExportRequest;
+std::shared_ptr<ExportRequest> TakeShellExport();
 class PreparedUpdate;
 std::shared_ptr<PreparedUpdate> TakeShellUpdate();
 bool ShellCleanupRequested();

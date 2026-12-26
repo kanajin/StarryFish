@@ -27,6 +27,7 @@ class ModelView : public CefDevToolsMessageObserver {
     std::string image;
   };
   bool Current() const;
+  int Send(Pane& pane, const char* method, CefRefPtr<CefDictionaryValue> params);
   int Mouse(bool pressed);
   void ReleasePress();
   void Command(const std::string&);
@@ -40,7 +41,7 @@ class ModelView : public CefDevToolsMessageObserver {
   uint64_t ticket_ = 0;
   double x_ = 0, y_ = 0;
   int hold_ = 0;
-  bool failed_ = false, pressed_ = false;
+  bool failed_ = false, pressed_ = false, sending_ = false;
   IMPLEMENT_REFCOUNTING(ModelView);
 };
 }
