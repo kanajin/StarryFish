@@ -5,6 +5,8 @@ on:
     branches-ignore: ['main']  # main runs this via the Windows workflow
     paths: &sources
       - 'VERSION'
+      - 'LICENSE'
+      - 'sdk/webview-hotkeys/LICENSE'
       - 'app/**'
       - 'hosts/common/**'
       - 'hosts/webview2/**'
@@ -36,6 +38,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Verify the host and standalone SDK ship the same project license
+        run: cmp LICENSE sdk/webview-hotkeys/LICENSE
       - id: source
         run: |
           identity=$(python3 -B app/portable/build.py identity)

@@ -82,7 +82,7 @@
 
 ## 里程碑 3：代理与助手
 
-- 原生代理控制器提供直连、系统、固定代理、PAC 和情景规则；独立实现 ZeroOmega 配置数据导入，不复制 GPL 实现到 MIT 核心。
+- 原生代理控制器提供直连、系统、固定代理、PAC 和情景规则；独立实现 ZeroOmega 配置数据导入，不将 GPL 实现复制到 StarryFish 自有代码中。
 - 每份资料独立的 CEF request context 与代理状态；串行提交、核对实际配置、成功后保存并刷新可见游戏一次。未知提交不重放、失败不显示已匹配；观察与登录页面不触发重复刷新。
 - 锁定太郎/肉鸽原包来源和摘要，本地保持原包不变，适配器放在宿主源码；第三方包与游戏素材不镜像进本仓库。扩展 ZIP 不是已兼容的 Linux 插件。
 - 已观察到太郎依赖 runtime/messages、storage、tabs、notifications、contextMenus、sidePanel、scripting、webRequest、debugger；肉鸽另使用 windows。对锁定版本建立调用清单，以宿主后台服务和面板协议接入所需子集。

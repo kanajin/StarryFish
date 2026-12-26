@@ -6,6 +6,7 @@ on:
     tags: ['macos-preview-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]']
     paths: &sources
       - 'VERSION'
+      - 'LICENSE'
       - 'hosts/common/**'
       - 'app/**'
       - 'hosts/macos/**'
