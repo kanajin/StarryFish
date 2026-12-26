@@ -31,7 +31,8 @@ class ComponentStore {
   // Must run before CEF initialization, never while any component is loaded.
   // Recovers only a transaction whose observed old/new identities prove it.
   void ApplyPendingBeforeBrowserStart();
-  std::array<std::filesystem::path,2> CurrentPaths(HelperAssets* assets=nullptr) const;
+  std::array<std::filesystem::path,2> CurrentPaths(HelperAssets* assets=nullptr,
+                                                  std::string* tarou_tree=nullptr) const;
   bool pending() const;
   // Validate every retained immutable generation before explicit data removal.
   void CheckCleanup(const PrivateDirectory& application) const;

@@ -17,6 +17,7 @@ from build import BUILD, DEPS, LOCK, checked, fetch, inspect_bytes, inventory, v
 from checks.foreground import communicate_with_foreground
 
 EXPECTED = {'helper_target', 'helper_tarou', 'helper_arcarum', 'helper_target_retained', 'helper_host_target_attached',
+            'helper_debugger_policy', 'helper_debugger_status', 'helper_debugger_viewports',
             'helper_debugger', 'helper_network_event', 'helper_host_coexist', 'helper_debugger_detached', 'helper_host_after_detach',
             'helper_storage_tarou', 'helper_storage_arcarum', 'helper_layout_restore', 'helper_panel_token', 'helper_panel_layout',
             'helper_panel_document', 'helper_navigation_scope', 'helper_singleton_retire', 'helper_retry_document', 'helper_window_api', 'helper_window_source', 'helper_window_document',
@@ -76,13 +77,15 @@ def run_phase(state, fixtures, phase):
     for line in output.splitlines():
         if line.startswith('SHELL ') and '=' in line:
             key, value = line[6:].split('=', 1)
-            if key in EXPECTED | {'helper_install_prepared', 'helper_install_close_deferred', 'helper_runtime_failure', 'helper_failure_detected', 'helper_restore_prepared', 'helper_restore_close_deferred'}:
+            if key in EXPECTED | {'helper_disconnect_ui', 'helper_install_prepared', 'helper_install_close_deferred', 'helper_runtime_failure', 'helper_failure_detected', 'helper_restore_prepared', 'helper_restore_close_deferred'}:
                 checks[key] = checks.get(key, True) and value == '1'
             elif key.startswith('diagnostic_helper_') or key == 'diagnostic_load_error':
                 print(line[:120])
     required = EXPECTED | ({'helper_install_prepared', 'helper_install_close_deferred'} if phase == 'helpers' else set())
     if phase == 'helpers-failed':
-        required = {'helper_target', 'helper_layout_restore', 'helper_runtime_failure', 'helper_failure_detected', 'helper_restore_prepared', 'helper_restore_close_deferred'}
+        required = {'helper_debugger_policy', 'helper_target', 'helper_layout_restore', 'helper_runtime_failure', 'helper_failure_detected', 'helper_restore_prepared', 'helper_restore_close_deferred'}
+    elif phase != 'helpers':
+        required.add('helper_disconnect_ui')
     store = subprocess.run([str(BUILD / 'native/ComponentStoreChecks'), str(state), 'inspect'], capture_output=True, text=True, timeout=10)
     checks['helper_store'] = store.returncode == 0 and store.stdout == ('EMPTY PENDING\n' if phase == 'helpers' else 'CURRENT PENDING\n' if phase == 'helpers-failed' else 'CURRENT SETTLED\n')
     required.add('helper_store')

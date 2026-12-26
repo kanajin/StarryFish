@@ -22,6 +22,12 @@ from user_script_package import PAGE_SCRIPTS, assemble
 
 
 class BuildInputs(unittest.TestCase):
+    def test_bundled_extensions_cannot_request_debugger_access(self):
+        for role in ('Scripts', 'zeroomega'):
+            for key in ('permissions', 'optional_permissions'):
+                with self.assertRaisesRegex(ValueError, 'debugger'):
+                    runtime_manifest(json.dumps({key: ['debugger']}), role)
+
     @unittest.skipUnless(APP.exists(), 'build the probe first')
     def test_bundled_extension_identity_preserves_upstream_manifest(self):
         identities = bundled_extensions()

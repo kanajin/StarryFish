@@ -102,10 +102,16 @@ void ComponentStore::Verify() const {root_->Verify();Regular(lock_);struct stat 
   Need(root_->Read("selection.state")==selection_->bytes() && root_->Read("pending.state")==pending_->bytes() && root_->Read("previous.state")==previous_->bytes());
 }
 bool ComponentStore::pending() const{return pending_->bytes() && *pending_->bytes()!="NONE\n";}
-std::array<std::filesystem::path,2> ComponentStore::CurrentPaths(HelperAssets* assets) const {
+std::array<std::filesystem::path,2> ComponentStore::CurrentPaths(HelperAssets* assets, std::string* tarou_tree) const {
   if(assets)*assets={};
+  if(tarou_tree)tarou_tree->clear();
   Verify();if(!selection_->bytes()){Need(!Exists(*root_,"Current"));return {};}
-  HelperAssets checked;VerifyPair(std::make_shared<PrivateDirectory>(root_->path()/"Current"),*selection_->bytes(),&checked);Verify();if(assets)*assets=std::move(checked);return {root_->path()/"Current/tarou",root_->path()/"Current/arcarum-dungeon"};
+  HelperAssets checked;
+  const auto record = VerifyPair(std::make_shared<PrivateDirectory>(root_->path()/"Current"),*selection_->bytes(),&checked);
+  Verify();
+  if(assets)*assets=std::move(checked);
+  if(tarou_tree)*tarou_tree=Decode(record).roles[0].tree;
+  return {root_->path()/"Current/tarou",root_->path()/"Current/arcarum-dungeon"};
 }
 std::string ComponentStore::InstalledTarouVersion() const {
   Need(!pending() && !CurrentPaths()[0].empty());

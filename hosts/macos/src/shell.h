@@ -13,6 +13,13 @@ struct ShellOptions {
   std::shared_ptr<ComponentStore> components;
   std::array<std::filesystem::path,2> helper_sources;
   HelperAssets helper_assets;
+  std::string tarou_tree;
+  bool CompactTarouStatus() const {
+    // Expanded files of the Tarou 3.7.1 ZIP pinned in tools/fetch_dependencies.py.
+    // A version string or a local installation receipt alone is insufficient.
+    return !helper_sources[0].empty() &&
+           tarou_tree == "6e524626b55985d934f4f06510a488ca675dd1e0bec76d20674739d73957d248";
+  }
   bool smoke = false, smoke_resume = false, smoke_uncertain = false, proxy_setup = false;
 #ifdef STARRYFISH_SHELL_SMOKE
   bool login_fixture=false;

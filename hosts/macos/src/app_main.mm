@@ -162,7 +162,7 @@ int main(int argc, char** argv) {
     try {
       options.components=std::make_shared<ComponentStore>(options.root);
       options.components->ApplyPendingBeforeBrowserStart();
-      options.helper_sources=options.components->CurrentPaths(&options.helper_assets);
+      options.helper_sources=options.components->CurrentPaths(&options.helper_assets, &options.tarou_tree);
 #ifdef STARRYFISH_SHELL_SMOKE
       if(options.helper_fixture && !options.helpers_installed){
         options.helper_sources={options.helper_fixture->path()/"tarou",options.helper_fixture->path()/"arcarum-dungeon"};
@@ -173,7 +173,7 @@ int main(int argc, char** argv) {
       }
 #endif
     } catch (...) {
-      options.components.reset();options.helper_sources={};options.helper_assets={};
+      options.components.reset();options.helper_sources={};options.helper_assets={};options.tarou_tree.clear();
       std::cerr<<"StarryFish: helper component state could not be verified; existing files retained\n";
     }
     // Optional public cache failure must not prevent opening the browser.

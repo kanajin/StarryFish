@@ -52,6 +52,9 @@ def bundled_extensions():
 
 def runtime_manifest(original, role):
     manifest = json.loads(original)
+    # Only the separately validated Tarou helper may use the debugger API.
+    if any('debugger' in manifest.get(field, []) for field in ('permissions', 'optional_permissions')):
+        raise ValueError('bundled extension requests debugger access')
     if 'key' in manifest:
         raise ValueError('unexpected upstream identity key')
     manifest['key'] = bundled_extensions()[role]['public_key']

@@ -114,7 +114,8 @@ using cef::LoginChannelProbe;
 using cef::LoginClient;
 namespace {
 enum Command { Back=1, Forward, Reload, Address, NewTab, CloseTab, NextTab, PreviousTab,
-  Quit, Profiles, ProxySettings, Theme, Layout, ZoomIn, ZoomOut, ZoomReset, Find, FindNext, FindPrevious, ProxyMenu, DualGame, CopyPrimary, HideLoading, SkillCooldown, CaptureInfo, CaptureStop, CaptureClear, CacheToggle, CacheInfo, CacheClear, HideMoba, HideSecondaryMenu, Downloads, InstallHelpers, TarouHelper, ArcarumHelper, DownloadHelpers, RestoreHelpers, CleanupData, ResumeDataCleanup, CancelDataCleanup, Releases, GameShortcuts, PageScripts, UpdateTarou, ReloadFresh, ExportSettings, ImportSettings, ModelControl, AutoPreview };
+  Quit, Profiles, ProxySettings, Theme, Layout, ZoomIn, ZoomOut, ZoomReset, Find, FindNext, FindPrevious, ProxyMenu, DualGame, CopyPrimary, HideLoading, SkillCooldown, CaptureInfo, CaptureStop, CaptureClear, CacheToggle, CacheInfo, CacheClear, HideMoba, HideSecondaryMenu, Downloads, InstallHelpers, TarouHelper, ArcarumHelper, DownloadHelpers, RestoreHelpers, CleanupData, ResumeDataCleanup, CancelDataCleanup, Releases, GameShortcuts, PageScripts, UpdateTarou, ReloadFresh, ExportSettings, ImportSettings, ModelControl, AutoPreview,
+  DisconnectTarou };
 constexpr char kDownloadsUrl[]="chrome://downloads/";
 struct ChromeColors {
   cef_color_t toolbar, rail, field, ink, muted, accent, selected, hover, divider;
@@ -247,6 +248,9 @@ void InstallMenu(bool hide_loading,bool cache_enabled,bool hide_moba,bool hide_m
   auto moba=MenuItem(@"隐藏 Moba 左栏",HideMoba);moba.state=hide_moba?NSControlStateValueOn:NSControlStateValueOff;[features.submenu addItem:moba];
   auto menu=MenuItem(@"隐藏副窗菜单",HideSecondaryMenu);menu.state=hide_menu?NSControlStateValueOn:NSControlStateValueOff;[features.submenu addItem:menu];
   [features.submenu addItem:MenuItem(@"技能 CD 悬浮条",SkillCooldown)];
+  auto disconnect = MenuItem(@"断开太郎调试连接", DisconnectTarou);
+  disconnect.hidden = YES;
+  [features.submenu addItem:disconnect];
   [features.submenu addItem:MenuItem(@"游戏快捷键…",GameShortcuts)];
   [features.submenu addItem:MenuItem(@"允许模型后台操作主游戏窗",ModelControl)];
   [features.submenu addItem:MenuItem(@"书签与汉化…",PageScripts)];
@@ -585,7 +589,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
   }
   struct HelperPane {
     int id=0,target=0,width=400;
-    bool visible=false,floating=true,ready=false,failed=false,retry=false;
+    bool visible=false,floating=true,ready=false,failed=false,retry=false,disconnected=false;
     CefRefPtr<HelperDocument> document;
     CefRefPtr<BrowserIdentityQuery> identity_query;
     std::optional<BrowserIdentity> identity;
@@ -750,7 +754,21 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
   }
   void HelperStatus(int index) {
     auto& pane=helpers_[index];
-    if(pane.status)pane.status->SetText(std::string(index==0?"太郎":"肉鸽")+(pane.failed?"：未就绪，可重试或从文件菜单恢复":pane.ready?"":target_valid_?"：正在初始化":"：等待主游戏"));
+    const bool compact = index == 0 && options_.CompactTarouStatus();
+    const bool connected = compact && pane.ready && !pane.failed;
+    if (index == 0) FeatureMenuItem(DisconnectTarou).hidden = !connected;
+    if (pane.status) {
+      const char* detail = pane.failed ? "：未就绪，可重试或从文件菜单恢复" :
+          pane.disconnected ? " · 已断开" : connected ? " · 已连接" :
+          pane.ready ? "" : target_valid_ ? "：正在初始化" : "：等待主游戏";
+      const auto text = std::string(index == 0 ? "太郎" : "肉鸽") + detail;
+      pane.status->SetText(text);
+      if (compact) {
+        pane.status->SetAccessibleName(text);
+        pane.status->SetTooltipText(connected ? "太郎通过调试接口读取游戏网络数据。可从“显示 → 功能”断开。" :
+                                    pane.disconnected ? "点“重试”重新连接太郎" : "");
+      }
+    }
     if(pane.id<=0)return;
     auto found=tabs_.find(pane.id);if(found!=tabs_.end() && found->second.helper==index && found->second.view)found->second.view->SetVisible(!pane.failed && target_valid_);
   }
@@ -785,7 +803,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     auto& pane=helpers_[index];if(closing_ || pane.id || !pane.visible || !target_valid_ || helper_origins_[index].empty())return;
     if(index==0 && !tarou_binding_.MayCreate(primary_target_))return;
     const auto url=helper_origins_[index]+(index==0?"/src/views/sidePanel/main.html?"+std::to_string(primary_target_):"/src/panel/index.html");
-    const int id=++next_id_;pane.id=id;pane.target=primary_target_;pane.ready=false;pane.failed=false;
+    const int id=++next_id_;pane.id=id;pane.target=primary_target_;pane.ready=false;pane.failed=false;pane.disconnected=false;
     if(index==0)tarou_binding_.Begin(id,primary_target_);
     tabs_.emplace(id,Tab{id,false,false,false,url,index==0?"太郎":"肉鸽",nullptr,nullptr,nullptr});
     auto& tab=tabs_.at(id);tab.helper=index;
@@ -811,7 +829,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
   }
   void BindHelper(int index) {
     auto& pane=helpers_[index];const auto found=tabs_.find(pane.id);
-    if(closing_ || !target_valid_ || !pane.visible || pane.failed || pane.ready || !pane.document || pane.document->busy() ||
+    if(closing_ || !target_valid_ || !pane.visible || pane.failed || pane.disconnected || pane.ready || !pane.document || pane.document->busy() ||
        found==tabs_.end() || !found->second.completed_loads || found->second.closing || pane.target!=primary_target_)return;
     if(!pane.identity){
       if(pane.identity_query)return;
@@ -843,6 +861,26 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
       pane.ready=success && result=="ready";pane.failed=!pane.ready;
       if(pane.failed && index==0)tarou_binding_.PageFailed(id);HelperStatus(index);ShowTabs();
     })){pane.failed=true;HelperStatus(index);}
+  }
+  void DisconnectTarouSession() {
+    auto& pane = helpers_[0];
+    if (!options_.CompactTarouStatus() || !pane.ready || pane.failed || !pane.document ||
+        pane.document->busy() || !target_valid_ || pane.target != primary_target_ || closing_) return;
+    const auto body = "await chrome.debugger.detach({tabId:" + std::to_string(pane.target) +
+                      "});return 'detached';";
+    if (!pane.document->Call(body, [this, id = pane.id](bool success, const std::string& result) {
+      auto& current = helpers_[0];
+      if (closing_ || current.id != id) return;
+      if (!success || result != "detached") {
+        Alert(@"未能确认太郎已断开。退出 StarryFish 可结束连接。");
+        return;
+      }
+      current.ready = false;
+      current.disconnected = true;
+      StopModel();
+      RevokeAuxiliary(0);
+      HelperStatus(0);
+    })) Alert(@"未能断开太郎。请稍后重试。");
   }
   void ToggleHelper(int index) {
     auto& pane=helpers_[index];if(helper_origins_[index].empty()){if(!options_.smoke)Alert(@"请先从“文件”菜单联网安装助手，或从本地安装两份 ZIP，然后重新启动。");return;}
@@ -1380,6 +1418,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
           if(pane.document)pane.document->Detach();pane.document=nullptr;if(pane.identity_query)pane.identity_query->Cancel();pane.identity_query=nullptr;pane.identity.reset();pane.status=nullptr;pane.header=nullptr;
           if(index==0)tarou_binding_.Closed(it->first,!it->second.closing);
           const int before=DockedHelperWidth();pane.id=0;pane.ready=false;
+          HelperStatus(index);
           if(!pane.retry && !closing_){pane.visible=false;pane.failed=true;ResizeHelpers(before);SaveHelpers();}
         }
         if(it->first==secondary_id_) {secondary_id_=0;pointer_game_=command_view_=selected_;} if(it->second.overlay) it->second.overlay->Destroy(); it=tabs_.erase(it); }
@@ -1586,6 +1625,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
         else Alert(@"静态缓存不可用。");
         break;
       case TarouHelper: ToggleHelper(0);break;
+      case DisconnectTarou: DisconnectTarouSession();break;
       case ArcarumHelper: ToggleHelper(1);break;
       case DualGame: ToggleDual(); break;
       case CopyPrimary: CopyToSecondary(); break;
@@ -2017,6 +2057,8 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     if(stage==8) wait=!ready(1) || tabs_.at(1).browser->GetMainFrame()->GetURL()!=kCooldownMainUrl || !tabs_.at(1).cooldown || !tabs_.at(1).cooldown->ready();
     if(stage==9) wait=!smoke_display_checks_.count("helper_host_target_attached");
     if(stage==10) wait=!smoke_display_checks_.count("helper_debugger");
+    if(stage==65) wait=!smoke_display_checks_.count("helper_debugger_viewports");
+    if(stage==66) wait=helpers_[0].document && helpers_[0].document->busy();
     if(stage==11) wait=!smoke_display_checks_.count("helper_network_event") || !tabs_.at(1).cooldown || !tabs_.at(1).cooldown->completions() || CaptureFixtureBodies()<1;
     if(stage==12) wait=!smoke_display_checks_.count("helper_debugger_detached");
     if(stage==13) wait=!tabs_.at(1).cooldown || tabs_.at(1).cooldown->completions()<=helper_cd_before_ || CaptureFixtureBodies()<=helper_capture_before_;
@@ -2087,6 +2129,12 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
       HelperWindowResult("helper_restore_close_deferred",helper_installing_ && helper_close_requested_ && !closing_);return;
     }
     if(stage==0) {
+      // Raw fixtures and a modified installation must keep Chromium's warning.
+      const bool compact = options_.helpers_installed && !options_.helper_failure_fixture;
+      const auto command = CefCommandLine::GetGlobalCommandLine();
+      HelperWindowResult("helper_debugger_policy",
+          command->HasSwitch("silent-debugger-extension-api") == compact &&
+          (!compact || command->GetSwitchValue("disable-extensions-except") == command->GetSwitchValue("load-extension")));
       const bool restored=!options_.helpers_installed || (helpers_[0].visible && helpers_[0].floating && helpers_[0].width==416 && helpers_[1].visible);
       std::cout<<"SHELL helper_layout_restore="<<restored<<std::endl;if(!restored)exit_code=1;
       HelperQueryTarget(1,0);
@@ -2142,13 +2190,35 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     }
     else if(stage==6) HelperQueryTarget(2,helper_target_);
     else if(stage==7) {
-      Select(1);tabs_.at(1).browser->GetMainFrame()->LoadURL(kCooldownMainUrl);CommandAction(SkillCooldown);CaptureFixtureCall("gbf_capture_start");
+      Select(1);tabs_.at(1).browser->GetMainFrame()->LoadURL(kCooldownMainUrl);
+      // The previous phase may have persisted the enabled overlay.
+      if (!skill_enabled_) CommandAction(SkillCooldown);
+      CaptureFixtureCall("gbf_capture_start");
     } else if(stage==8) {
       HelperCheck(helper_tarou_,"helper_host_target_attached","const targets=await chrome.debugger.getTargets();return targets.some(t=>t.tabId==="+std::to_string(helper_target_)+" && t.attached);");
     } else if(stage==9) {
       const auto expected=helper_origins_[0]+"/src/views/sidePanel/main.html?"+std::to_string(helper_target_);
       HelperCheck(helper_tarou_,"helper_debugger","const result=await "+std::string(kTarouDebuggerBindingScript)+"("+std::to_string(helper_target_)+",'"+expected+"');return result==='ready';");
     } else if(stage==10) {
+      // Compare both renderer viewports against their native browser views
+      // while attached. The raw fixture is the positive infobar control.
+      const auto game = tabs_.at(1).view->GetBounds().height;
+      const auto panel = tabs_.at(helper_tarou_).view->GetBounds().height;
+      const bool compact = options_.helpers_installed;
+      HelperWindowResult("helper_debugger_status", helpers_[0].ready &&
+          FeatureMenuItem(DisconnectTarou).hidden == !compact &&
+          helpers_[0].status->GetText() == (compact ? "太郎 · 已连接" : "太郎"));
+      HelperCheck(helper_tarou_, "helper_debugger_viewports",
+          "const target={tabId:" + std::to_string(helper_target_) + "},game=" + std::to_string(game) +
+          ",panel=" + std::to_string(panel) + ",compact=" + (compact ? "true" : "false") + R"sf(;
+          const reply=await chrome.debugger.sendCommand(target,'Runtime.evaluate',
+              {expression:'window.innerHeight',returnByValue:true});
+          const heights=[game-reply.result.value,panel-window.innerHeight];
+          return game>0 && panel>0 && heights.every(h=>compact ? Math.abs(h)<=1 : h>=20);
+      )sf");
+      stage=64;
+    } else if(stage==65) {
+      stage=10;
       HelperCheck(helper_tarou_,"helper_network_event","const target={tabId:"+std::to_string(helper_target_)+R"sf(};
         let listener, timer;
         const received=new Promise(resolve=>{
@@ -2164,7 +2234,23 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
       const bool both=tabs_.at(1).cooldown && tabs_.at(1).cooldown->completions()>0 && CaptureFixtureBodies()>0;
       std::cout<<"SHELL helper_host_coexist="<<both<<std::endl;if(!both) exit_code=1;
       helper_capture_before_=CaptureFixtureBodies();helper_cd_before_=tabs_.at(1).cooldown->completions();
-      HelperCheck(helper_tarou_,"helper_debugger_detached","await chrome.debugger.detach({tabId:"+std::to_string(helper_target_)+"});return true;");
+      if (options_.helpers_installed) {
+        CommandAction(DisconnectTarou);
+        stage=65;
+      } else {
+        HelperCheck(helper_tarou_,"helper_debugger_detached","await chrome.debugger.detach({tabId:"+std::to_string(helper_target_)+"});return true;");
+      }
+    } else if (stage==66) {
+      const auto& pane = helpers_[0];
+      HelperWindowResult("helper_disconnect_ui", pane.disconnected && !pane.ready &&
+          FeatureMenuItem(DisconnectTarou).hidden && pane.status->GetText()=="太郎 · 已断开");
+      HelperCheck(helper_tarou_, "helper_debugger_detached",
+          "const tabId=" + std::to_string(helper_target_) + R"sf(;
+          try { await chrome.debugger.sendCommand({tabId},'Runtime.getIsolateId'); }
+          catch (error) { return error.message==='Debugger is not attached to the tab with id: '+tabId+'.'; }
+          return false;
+      )sf");
+      stage=11;
     } else if(stage==12) CaptureFixtureFetch(1);
     else if(stage==13) {
       const bool retained=tabs_.at(1).cooldown->completions()>helper_cd_before_ && CaptureFixtureBodies()>helper_capture_before_;
@@ -4182,6 +4268,12 @@ class ShellApp : public CefApp, public CefBrowserProcessHandler {
     if(!bundle.empty())extensions+=","+options_.resources+"/"+bundle;
     for(const auto& path:options_.helper_sources)if(!path.empty())extensions+=","+path.string();
     command->AppendSwitchWithValue("load-extension",extensions);
+    // Chromium's debugger infobar setting is process-wide. Limit this browser
+    // to our checked list. Only the pinned Tarou tree gets the compact UI.
+    if (options_.CompactTarouStatus()) {
+      command->AppendSwitchWithValue("disable-extensions-except", extensions);
+      command->AppendSwitch("silent-debugger-extension-api");
+    }
     command->AppendSwitch("no-first-run"); command->AppendSwitch("no-default-browser-check");
     command->AppendSwitch("disable-component-update"); command->AppendSwitch("disable-background-networking");
 #ifdef STARRYFISH_SHELL_SMOKE
