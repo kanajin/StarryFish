@@ -97,6 +97,8 @@ python -B tools/package_release.py 0.1.12
 
 ## 许可与致谢
 
-StarryFish 自有代码采用 [MIT](LICENSE)。第三方组件遵循各自许可，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。感谢 ZeroOmega、Tarou、arcarumDungeon、gbf-bookmark、BLHXFY 及 WebView2 项目。
+StarryFish 自有代码和 WebView 快捷键 SDK 采用 [MIT + NO CLAUDE 许可（MITNC-1.0）](LICENSE)。该许可对 Anthropic 等指定主体设有限制，完整条款见许可原文。
+
+第三方组件遵循各自许可，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。感谢 ZeroOmega、Tarou、arcarumDungeon、gbf-bookmark、BLHXFY 及 WebView2 项目。
 
 这是非官方玩家工具，与 Cygames/Mobage 无关联。请遵守游戏及第三方服务的使用条款。
