@@ -3,7 +3,9 @@ name: macOS development checks
 on:
   push:
     branches: ['main', 'dev/macOS', 'macos', 'refactor/desktop']
-    tags: ['macos-preview-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]']
+    tags:
+      - 'macos-preview-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'
+      - 'macos-preview-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].[0-9][0-9]'
     paths: &sources
       - 'VERSION'
       - 'LICENSE'
@@ -130,7 +132,17 @@ jobs:
         if: github.event_name == 'push' && github.ref_type == 'tag'
         run: |
           preview_date="${GITHUB_REF_NAME#macos-preview-}"
-          python3 -c 'import datetime, sys; datetime.datetime.strptime(sys.argv[1], "%Y%m%d")' "$preview_date"
+          PYTHONPATH=hosts/macos python3 -B - "$preview_date" <<'PY'
+          import os, plistlib, sys
+          from build import BUILD, desktop, preview_stamp
+
+          stamp = preview_stamp(os.environ['GITHUB_REF'])
+          info = plistlib.loads((BUILD / 'StarryFish.app/Contents/Info.plist').read_bytes())
+          if not stamp or stamp != sys.argv[1] or stamp != info.get('StarryFishPreviewDate'):
+              raise SystemExit('Preview tag must match the embedded release stamp')
+          if info.get('CFBundleShortVersionString') != desktop.version():
+              raise SystemExit('Preview version must match VERSION')
+          PY
           preview_dir="$RUNNER_TEMP/macos-preview"
           unpack_dir="$RUNNER_TEMP/macos-preview-unpacked"
           mkdir "$preview_dir" "$unpack_dir"

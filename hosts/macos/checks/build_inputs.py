@@ -242,6 +242,11 @@ class BuildInputs(unittest.TestCase):
             self.assertEqual(info['CFBundleShortVersionString'], desktop.version())
             for ref, stamp in (('refs/heads/main', None), ('refs/tags/v0.1.14', None),
                                ('refs/tags/macos-preview-20261226', '20261226'),
+                               ('refs/tags/macos-preview-20261226.02', '20261226.02'),
+                               ('refs/tags/macos-preview-20261226.99', '20261226.99'),
+                               ('refs/tags/macos-preview-20261226.01', None),
+                               ('refs/tags/macos-preview-20261226.2', None),
+                               ('refs/tags/macos-preview-20260229.02', None),
                                ('refs/tags/macos-preview-20261226-test', None)):
                 with patch.dict(os.environ, {'GITHUB_REF': ref}):
                     plist(root, 'StarryFish', 'org.starryfish.test')

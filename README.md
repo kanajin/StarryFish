@@ -4,7 +4,7 @@
 
 [再开发交接目录](handover/README.md) · [给其他 AI 的接手说明](handover/AI_START_HERE.md)
 
-Windows 源码版提供模型后台控制。在「菜单 → 功能」中启用后，模型可读取 1504 × 1980 标准画布，在主游戏窗内点击、长按或刷新。其他应用可继续使用系统鼠标和键盘。[Python SDK 与接入示例](sdk/model-input/README.md)
+Windows 和 macOS 预览版提供模型后台控制。Windows 在「菜单 → 功能」、macOS 在「显示 → 功能」中启用后，模型可读取 1504 × 1980 标准画布，在主游戏窗内点击、长按或刷新。其他应用可继续使用系统鼠标和键盘。[Python SDK 与接入示例](sdk/model-input/README.md)
 
 在线阅读使用 GitHub HTML Preview；fork 后请将预览链接中的仓库地址改为自己的地址。维护者目前不计划继续积极开发，后续本地修改也不保证上传。
 
@@ -14,7 +14,7 @@ Windows 源码版提供模型后台控制。在「菜单 → 功能」中启用�
 
 开发 Windows、Linux 和 macOS 共同功能时，请从[三端共享开发与验证](hosts/common/README.md)开始。三个宿主共用版本和核心代码，各平台的可用功能与发布状态见下方说明。
 
-**macOS 预览版（Apple Silicon）** 的下载、验证范围和构建方法见 [macOS 预览说明](hosts/macos/PREVIEW.md)。
+**[macOS 0.1.15 预览版（Apple Silicon）](https://github.com/kanajin/StarryFish/releases/tag/macos-preview-20261226.02)** 支持加密资料迁移、模型后台控制和预览版更新。旧版用户需先手动下载本版。校验和构建方法见 [macOS 预览说明](hosts/macos/PREVIEW.md)。
 
 Fork 后的开发入口：[再开发交接](handover/README.md)。
 
@@ -28,7 +28,7 @@ Windows 版基于 Microsoft Edge WebView2，不自带完整 Chromium。将游戏
 
 ## Windows 版下载与安装
 
-当前正式版为 v0.1.14。使用 v0.1.13 的用户可从三点菜单选择「获取更新」。使用 v0.1.12 或更早版本时，请先正常关闭浏览器，再运行一次新版安装器。另附 [WebView 快捷键 SDK 开发者预览](sdk/webview-hotkeys/README.md)，不含 Chrome/Iron 扩展。
+当前正式版为 v0.1.15。使用 v0.1.13 或 v0.1.14 的用户可从三点菜单选择「获取更新」。使用 v0.1.12 或更早版本时，请先正常关闭浏览器，再运行一次新版安装器。另附 [WebView 快捷键 SDK 开发者预览](sdk/webview-hotkeys/README.md)，不含 Chrome/Iron 扩展。
 
 在 [Releases](https://github.com/kanajin/StarryFish/releases/latest) 下载 **StarryFish-版本-windows-x64-setup.exe**，直接运行单个安装器，无需解压。
 

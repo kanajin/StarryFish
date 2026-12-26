@@ -71,6 +71,10 @@ def main():
         valid = preview('20261226')
         mixed = [preview('20261227') | {'draft': True}, preview('20260101'), release(), valid]
         assert run([step(feed, mixed)], 'preview') == {'stamp': '20261226', 'page': valid['html_url']}
+        later = preview('20261226.02')
+        revisions = [preview('20261226.01'), later, valid, preview('20261226.3'), preview('20261231.00')]
+        assert run([step(feed, revisions)], 'preview') == {'stamp': '20261226.02', 'page': later['html_url']}
+        assert run([step(feed, [preview('20261227'), later])], 'preview')['stamp'] == '20261227'
         for issue in [{'size': 512 * 1024 * 1024 + 1}, {'digest': 'sha256:' + 'A' * 64},
                       {'digest': 'sha1:' + 'a' * 40}, {'digest': 1}]:
             bad = valid | {'assets': [valid['assets'][0] | issue, valid['assets'][1]]}

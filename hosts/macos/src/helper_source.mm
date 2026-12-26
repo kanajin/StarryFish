@@ -41,8 +41,10 @@ MacPreview LatestMacPreview(const HelperFetch& fetch) {
       auto item = Object(entry);
       if (!False(item[@"draft"])) continue;
       const auto tag = Text(item[@"tag_name"]);
-      if (!Match(tag, "macos-preview-[0-9]{8}")) continue;
-      const auto stamp = tag.substr(tag.size()-8);
+      constexpr std::string_view prefix = "macos-preview-";
+      if (!tag.starts_with(prefix)) continue;
+      const auto stamp = tag.substr(prefix.size());
+      if (!update::ValidPreviewStamp(stamp)) continue;
       const auto page = releases + "/tag/" + tag;
       Need(Text(item[@"html_url"]) == page);
       id assets = item[@"assets"];

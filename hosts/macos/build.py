@@ -2,6 +2,7 @@
 from pathlib import Path
 import argparse
 import base64
+import datetime
 import hashlib
 import io
 import json
@@ -157,6 +158,17 @@ def prepare(download=False):
     return extension
 
 
+def preview_stamp(ref):
+    tag = re.fullmatch(r'refs/tags/macos-preview-([0-9]{8})(?:\.([0-9]{2}))?', ref)
+    if not tag or (tag[2] and int(tag[2]) < 2):
+        return None
+    try:
+        datetime.datetime.strptime(tag[1], '%Y%m%d')
+    except ValueError:
+        return None
+    return tag[1] + ('.' + tag[2] if tag[2] else '')
+
+
 def plist(bundle, executable, identifier, helper=False):
     info = {'CFBundleExecutable': executable, 'CFBundleIdentifier': identifier,
             'CFBundleName': executable, 'CFBundlePackageType': 'APPL',
@@ -168,9 +180,9 @@ def plist(bundle, executable, identifier, helper=False):
         info['CFBundleIconFile'] = APP_ICON.name
         # The preview tag is independent of VERSION. A development build
         # cannot claim to be the last published preview of the same version.
-        tag = re.fullmatch(r'refs/tags/macos-preview-([0-9]{8})', os.environ.get('GITHUB_REF', ''))
-        if tag and executable == 'StarryFish':
-            info['StarryFishPreviewDate'] = tag.group(1)
+        stamp = preview_stamp(os.environ.get('GITHUB_REF', ''))
+        if stamp and executable == 'StarryFish':
+            info['StarryFishPreviewDate'] = stamp
     with (bundle / 'Contents/Info.plist').open('wb') as out:
         plistlib.dump(info, out)
 

@@ -37,6 +37,14 @@ int main() {
       Check(!starryfish::update::MatchesChecksum(line, "other.zip", hex));
       Check(!starryfish::update::MatchesChecksum(hex+"  ../file.zip\n", "../file.zip", hex));
       Check(starryfish::update::NewerPreview("20261231", "20270101"));
+      Check(starryfish::update::NewerPreview("20261226", "20261226.02"));
+      Check(starryfish::update::NewerPreview("20261226.09", "20261226.10"));
+      Check(starryfish::update::NewerPreview("20261226.99", "20261227"));
+      Check(!starryfish::update::NewerPreview("20261226.02", "20261226"));
+      Check(starryfish::update::ValidPreviewStamp("20240229.02"));
+      for (const auto stamp : {"20260229", "20260431.02", "20261226.00", "20261226.01",
+                               "20261226.2", "20261226-02", "20261226.2a", "20261226.100"})
+        Check(!starryfish::update::ValidPreviewStamp(stamp));
       Check(!starryfish::update::NewerPreview("", "20270101") && !starryfish::update::NewerPreview("20270101", "20270101"));
       Check(!starryfish::update::NewerPreview("20270102", "20270101") && !starryfish::update::NewerPreview("20270101", "20271301"));
       using namespace starryfish::packet;

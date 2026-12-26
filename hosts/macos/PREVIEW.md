@@ -1,16 +1,23 @@
-# StarryFish 0.1.14 macOS 预览版
+# StarryFish 0.1.15 macOS 预览版
 
 适用于配备 Apple Silicon 的 Mac，应用声明的最低系统版本为 macOS 13。账号登录、跨版本钥匙串授权和真实资料迁移仍待验收，建议使用测试资料。
 
 ## 这版改了什么
 
-- 在应用菜单中选择「查看版本更新」即可看到当前版本并打开 GitHub 发布页。请下载标明 macOS arm64 的预览包，应用不会自动下载安装。
-- 地址栏会去掉首尾空格，为没有协议的地址补上 HTTPS，并拒绝格式错误的端口。
-- macOS 和 Windows 现在共用产品版本、标签切换、常用快捷键与隐藏游戏加载画面的脚本。macOS 保留 Command 快捷键和原生窗口外观。
+- 在「文件」中加密导出当前资料，或将 Windows 和 macOS 的 `.sfprofile` 文件导入为新资料。只导出宿主设置可以直接保存。选择「含组件和书签」会先正常关闭浏览器，导出结束后重新打开。
+- 恢复助手配置前，请先安装对应助手。若只想恢复窗口布局、快捷键和功能开关，可取消勾选「恢复组件配置、书签和汉化设置」。资料解密后的文档上限为 16 MiB。登录态不会迁移。完整备份可能包含代理和服务配置，请只导入可信文件，并将密码单独保管。
+- 在「显示 → 功能」中可配置游戏快捷键、按资料启用书签和汉化，以及允许模型后台操作主游戏窗。模型控制只在本次授权期间生效，支持 [Python SDK](https://github.com/kanajin/StarryFish/blob/macos-preview-20261226.02/sdk/model-input/README.md)。
+- 在「文件」中可单独检查太郎更新。技能 CD 开关会在重启后保留，双窗刷新和查找会跟随当前游戏窗。
+
+## 从旧版升级
+
+首次升级到本版请手动下载并校验，退出旧版后再替换应用。此后可从「StarryFish → 检查版本更新」获取新版，也可开启「启动时自动下载预览版更新」。后者默认关闭。应用会校验包摘要、应用标识、架构、签名和预览版本，确认安装后才会重启。旧版保留在同一目录的 `StarryFish Backup` 文件夹中。
+
+内置更新要求应用名为 `StarryFish.app`，当前用户拥有应用且所在目录可写。保持原有安全设置。若系统阻止启动或无法完成更新，请保留旧版并检查系统提示。
 
 ## 下载与验证
 
-在 [macOS 预览版下载页](https://github.com/kanajin/StarryFish/releases/tag/macos-preview-20261226) 的 Assets 中下载 macOS arm64 ZIP 和 `SHA256SUMS.txt`。把两个文件放在同一个目录，在该目录运行 `shasum -a 256 -c SHA256SUMS.txt`。看到 `OK` 后解压即可得到 `StarryFish.app`。
+在 [macOS 预览版下载页](https://github.com/kanajin/StarryFish/releases/tag/macos-preview-20261226.02) 的 Assets 中下载 macOS arm64 ZIP 和 `SHA256SUMS.txt`。把两个文件放在同一个目录，在该目录运行 `shasum -a 256 -c SHA256SUMS.txt`。看到 `OK` 后解压即可得到 `StarryFish.app`。
 
 此包使用本地临时签名（ad hoc），未做 Apple Developer ID 签名或公证。macOS 的安全设置可能会阻止打开。普通客户端使用系统钥匙串，资料保存在 `~/Library/Application Support/StarryFish`，公开静态缓存位于 `~/Library/Caches/StarryFish/Static-v1`。
 

@@ -132,7 +132,7 @@ std::string Fetch(const std::string& address,size_t limit,double timeout=90,int 
 }
 }
 void DownloadPreview(const MacPreview& preview, int fd) {
-  if (!update::NewerPreview("20000101", preview.stamp) || !update::IsSha256(preview.digest) ||
+  if (!update::ValidPreviewStamp(preview.stamp) || !update::IsSha256(preview.digest) ||
       !preview.size || preview.size > update::kPackageLimit || fd < 0)
     throw std::runtime_error("Invalid preview");
   const auto base = "https://github.com/kanajin/StarryFish/releases/download/macos-preview-" + preview.stamp + "/";
