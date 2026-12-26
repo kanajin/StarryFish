@@ -28,7 +28,7 @@ Windows 版基于 Microsoft Edge WebView2，不自带完整 Chromium。将游戏
 
 ## Windows 版下载与安装
 
-v0.1.13 支持在太郎面板更新太郎、在三点菜单更新 StarryFish，并可分别开关书签和汉化。使用 v0.1.12 或更早正式版的用户请先正常关闭浏览器，运行一次新版安装器。另附 [WebView 快捷键 SDK 开发者预览](sdk/webview-hotkeys/README.md)，不含 Chrome/Iron 扩展。
+当前正式版为 v0.1.14。使用 v0.1.13 的用户可从三点菜单选择「获取更新」。使用 v0.1.12 或更早版本时，请先正常关闭浏览器，再运行一次新版安装器。另附 [WebView 快捷键 SDK 开发者预览](sdk/webview-hotkeys/README.md)，不含 Chrome/Iron 扩展。
 
 在 [Releases](https://github.com/kanajin/StarryFish/releases/latest) 下载 **StarryFish-版本-windows-x64-setup.exe**，直接运行单个安装器，无需解压。
 
