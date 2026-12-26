@@ -1,6 +1,7 @@
 # Third-party software and services
 
-StarryFish's MIT license applies to its original host, installer and adapters.
+StarryFish uses the MIT + NO CLAUDE License (MITNC-1.0) for its own code,
+including the hosts, installer, adapters and WebView hotkey SDK.
 It does not relicense the independent extensions, scripts, translation data,
 Microsoft runtime, or Granblue Fantasy assets. StarryFish is not affiliated
 with Cygames, Mobage, Microsoft, or the authors of these components.
