@@ -147,6 +147,7 @@ int main(int argc, char** argv) {
       options.browser_root = std::make_shared<PrivateDirectory>(options.profiles->OpenProfile(options.profiles->selected())->path() / "Browser");
       try { EnsureBundledExtensionIdentity(*options.profiles->OpenProfile(options.profiles->selected())); }
       catch (...) { std::cerr<<"StarryFish: extension identity is missing or unverified; legacy browser data retained; migration or recovery required\n"; throw; }
+      options.scripts.Load(options.profiles->OpenProfile(options.profiles->selected()));
       options.proxy_setup = PrepareProxySetup(options.profiles->OpenProfile(options.profiles->selected()), options.browser_root->Empty());
       options.resources = [[[NSBundle mainBundle] resourcePath] UTF8String];
     } catch (...) {

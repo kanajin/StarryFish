@@ -1,6 +1,7 @@
 #include "shell_model.h"
 #include "browser_policy.h"
 #include "game_navigation.h"
+#include "page_features.h"
 #include "gbf_policy.h"
 #include "bookmark_contract.h"
 #include "character_shortcuts_contract.h"
@@ -19,6 +20,14 @@ int main() {
   using namespace starryfish::shell;
   try {
     using namespace starryfish::browser;
+    using gbrowser::PageFeatures;
+    Check(PageFeatures{}.Encode() == "11");
+    for (const auto bits : {"00", "01", "10", "11"}) {
+      auto flags = PageFeatures::Decode(bits);
+      Check(flags && flags->Encode() == bits && flags->bookmarks == (bits[0] == '1') &&
+            flags->translation == (bits[1] == '1'));
+    }
+    for (const auto bits : {"", "1", "011", "ab", "02", "10\n"}) Check(!PageFeatures::Decode(bits));
     gbrowser::checks::BookmarkContract();
     gbrowser::checks::CharacterShortcutsContract();
     gbrowser::checks::HelperTargetContract();

@@ -1,11 +1,18 @@
 #pragma once
-#include "game_shortcuts.h"
+#include "game_key_catalog.h"
 #include <stdexcept>
 
 namespace gbrowser::checks {
 inline void CharacterShortcutsContract() {
   using namespace gbrowser::characters;
   const auto require = [](bool ok) { if (!ok) throw std::runtime_error("character shortcut sequence check failed"); };
+  std::array<int, std::size(kGroupNames)> counts{};
+  for (size_t i = 0; i < kCount; ++i) {
+    ++counts.at(BindingGroup(i));
+    require(*kActionNames[i] && !BindingName(Defaults()[i]).empty());
+  }
+  require(counts == std::array<int, 4>{9, 4, 4, 6});
+  require(BindingName(0x74) == "F5" && BindingName(0x1b) == "Esc" && BindingName('Q') == "Q");
   require(Decode(Encode(Defaults())) == Defaults());
   auto custom = Defaults(); custom.master=true; custom[0] = 0x70; custom[1] = 0;
   require(Decode(Encode(custom)) == custom && Actions(custom, 0x70) == 1 && Actions(custom, '1') == (1u<<12));

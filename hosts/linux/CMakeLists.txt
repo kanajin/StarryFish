@@ -80,7 +80,7 @@ endif()
 add_executable(LinuxPlatformChecks checks/platform_paths.cpp src/platform_paths.cpp)
 set_target_properties(LinuxPlatformChecks PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${STARRYFISH_OUTPUT_DIR}/checks")
-target_include_directories(LinuxPlatformChecks PRIVATE src)
+target_include_directories(LinuxPlatformChecks PRIVATE src ../../app/src)
 target_compile_features(LinuxPlatformChecks PRIVATE cxx_std_17)
 target_compile_options(LinuxPlatformChecks PRIVATE -Wall -Wextra -Werror)
 add_test(NAME LinuxPlatformChecks COMMAND LinuxPlatformChecks)

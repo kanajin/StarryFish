@@ -1,5 +1,6 @@
 #pragma once
 #include "local_store.h"
+#include "page_settings.h"
 #include "component_store.h"
 #include "include/cef_app.h"
 #include <string>
@@ -8,6 +9,7 @@ struct ShellOptions {
   std::string resources, home, fixture_origin;
   std::shared_ptr<PrivateDirectory> root, browser_root, cache_root;
   std::shared_ptr<ProfileStore> profiles;
+  PageSettings scripts;
   std::shared_ptr<ComponentStore> components;
   std::array<std::filesystem::path,2> helper_sources;
   HelperAssets helper_assets;

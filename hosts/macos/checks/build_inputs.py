@@ -15,7 +15,7 @@ import subprocess
 
 HOST = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HOST))
-from build import APP, BUILD, CEF, checked, inspect_bytes, verify_extension_files, verify_bundle, user_script_members, ROOT, ASSET_HASHES, bundled_extensions, runtime_manifest
+from build import APP, BUILD, CEF, checked, inspect_bytes, verify_extension_files, verify_bundle, user_script_members, SCRIPT_BUNDLES, ROOT, ASSET_HASHES, bundled_extensions, runtime_manifest
 from build import EMBEDDED_SOURCES, desktop, plist, source_inputs
 from user_script_package import PAGE_SCRIPTS, assemble
 
@@ -269,13 +269,14 @@ class BuildInputs(unittest.TestCase):
 
     @unittest.skipUnless((BUILD / 'StarryFish.app').exists(), 'build the candidate first')
     def test_packaged_user_scripts_and_notices(self):
-        members = user_script_members()
-        original_manifest = members['manifest.json']
-        members['manifest.json'] = runtime_manifest(original_manifest, 'Scripts')
         for name in ('StarryFish', 'StarryFishShellSmoke'):
             root = BUILD / (name + '.app') / 'Contents/Resources'
-            self.assertEqual({p.name: p.read_bytes() for p in (root / 'Scripts').iterdir()}, members)
-            self.assertEqual((root / 'UpstreamManifests/Scripts.json').read_bytes(), original_manifest)
+            for folder, only in SCRIPT_BUNDLES.items():
+                members = user_script_members(only)
+                original_manifest = members['manifest.json']
+                members['manifest.json'] = runtime_manifest(original_manifest, 'Scripts')
+                self.assertEqual({p.name: p.read_bytes() for p in (root / folder).iterdir()}, members)
+                self.assertEqual((root / 'UpstreamManifests' / (folder + '.json')).read_bytes(), original_manifest)
             for license in ('gbf-bookmark-MIT.txt', 'BLHXFY-MIT.txt'):
                 self.assertEqual((root / 'Licenses' / license).read_bytes(), (ROOT / 'licenses' / license).read_bytes())
         self.assertFalse((APP / 'Contents/Resources/Scripts').exists())

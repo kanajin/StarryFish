@@ -25,6 +25,7 @@
 #include "skill_overlay.h"
 #include "cache_cef.h"
 #include "game_ui.h"
+#include "game_input.h"
 #include <cmath>
 #ifdef STARRYFISH_SHELL_SMOKE
 #include "../checks/display_fixture.h"
@@ -108,7 +109,7 @@ using cef::LoginChannelProbe;
 using cef::LoginClient;
 namespace {
 enum Command { Back=1, Forward, Reload, Address, NewTab, CloseTab, NextTab, PreviousTab,
-  Quit, Profiles, ProxySettings, Theme, Layout, ZoomIn, ZoomOut, ZoomReset, Find, FindNext, FindPrevious, ProxyMenu, DualGame, CopyPrimary, HideLoading, SkillCooldown, CaptureInfo, CaptureStop, CaptureClear, CacheToggle, CacheInfo, CacheClear, HideMoba, HideSecondaryMenu, Downloads, InstallHelpers, TarouHelper, ArcarumHelper, DownloadHelpers, RestoreHelpers, CleanupData, ResumeDataCleanup, CancelDataCleanup, Releases };
+  Quit, Profiles, ProxySettings, Theme, Layout, ZoomIn, ZoomOut, ZoomReset, Find, FindNext, FindPrevious, ProxyMenu, DualGame, CopyPrimary, HideLoading, SkillCooldown, CaptureInfo, CaptureStop, CaptureClear, CacheToggle, CacheInfo, CacheClear, HideMoba, HideSecondaryMenu, Downloads, InstallHelpers, TarouHelper, ArcarumHelper, DownloadHelpers, RestoreHelpers, CleanupData, ResumeDataCleanup, CancelDataCleanup, Releases, GameShortcuts, PageScripts };
 constexpr char kDownloadsUrl[]="chrome://downloads/";
 struct ChromeColors {
   cef_color_t toolbar, rail, field, ink, muted, accent, selected, hover, divider;
@@ -124,6 +125,7 @@ const ChromeTool kNavigationTools[] = {
   {Reload,"刷新",@"arrow.clockwise","刷新（⌘R）"}};
 const ChromeTool kGameTools[] = {
   {TarouHelper,"太郎",@"scroll","显示／隐藏太郎助手"}, {ArcarumHelper,"肉鸽",@"map","显示／隐藏肉鸽助手"},
+  {GameShortcuts,"键位",@"keyboard","游戏快捷键"},
   {DualGame,"双窗",@"rectangle.split.2x1","切换双游戏窗口"}, {CopyPrimary,"复制",@"arrow.left.to.line","主窗口网址复制到副窗口"},
   {Downloads,"下载",@"arrow.down.circle","下载管理"}, {Profiles,"资料",@"person.crop.circle","资料管理"},
   {ProxyMenu,"代理",@"network","代理情景模式"}, {Theme,"外观",@"circle.lefthalf.filled","切换浅色／深色"},
@@ -228,6 +230,8 @@ void InstallMenu(bool hide_loading,bool cache_enabled,bool hide_moba,bool hide_m
   auto moba=MenuItem(@"隐藏 Moba 左栏",HideMoba);moba.state=hide_moba?NSControlStateValueOn:NSControlStateValueOff;[features.submenu addItem:moba];
   auto menu=MenuItem(@"隐藏副窗菜单",HideSecondaryMenu);menu.state=hide_menu?NSControlStateValueOn:NSControlStateValueOff;[features.submenu addItem:menu];
   [features.submenu addItem:MenuItem(@"技能 CD 悬浮条",SkillCooldown)];
+  [features.submenu addItem:MenuItem(@"游戏快捷键…",GameShortcuts)];
+  [features.submenu addItem:MenuItem(@"书签与汉化…",PageScripts)];
   [features.submenu addItem:MenuItem(@"网络抓取（MCP）…",CaptureInfo)];
   [features.submenu addItem:MenuItem(@"停止网络抓取",CaptureStop)];
   [features.submenu addItem:MenuItem(@"清空抓取记录",CaptureClear)];
@@ -320,6 +324,7 @@ class TabWindow : public CefWindowDelegate {
   bool IsFrameless(CefRefPtr<CefWindow>) override { return true; }
   bool CanResize(CefRefPtr<CefWindow>) override;
   void OnWindowBoundsChanged(CefRefPtr<CefWindow>,const CefRect&) override;
+  void OnWindowActivationChanged(CefRefPtr<CefWindow>, bool active) override;
   bool CanClose(CefRefPtr<CefWindow>) override {
     auto browser=view_?view_->GetBrowser():nullptr;
 #ifdef STARRYFISH_SHELL_SMOKE
@@ -436,6 +441,13 @@ class AuxiliaryClient : public CefClient,public CefLifeSpanHandler,public CefReq
 class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefTextfieldDelegate {
  public:
   explicit Shell(ShellOptions options) : options_(std::move(options)), settings_(options_.root, "window.state"), pane_settings_(options_.root,"panes.state"), display_settings_(options_.root,"display.state"), cache_settings_(options_.root,"cache.state"), crop_settings_(options_.root,"crop.state"), helper_settings_(options_.root,"helpers.state") {
+    try {
+      key_settings_ = std::make_unique<AtomicState>(options_.root, "game-keys.state");
+      if (key_settings_->bytes()) bindings_ = gbrowser::characters::Decode(*key_settings_->bytes());
+    } catch (...) {
+      key_settings_.reset();
+      bindings_ = gbrowser::characters::Defaults();
+    }
     if(helper_settings_.bytes()) {
       std::istringstream in(*helper_settings_.bytes());std::string version;if(!(in>>version) || version!="SF-MAC-HELPERS-1")throw StorageFailure();
       for(auto& pane:helpers_){int visible,floating;if(!(in>>visible>>floating>>pane.width) || (visible!=0 && visible!=1) || (floating!=0 && floating!=1) || pane.width<240 || pane.width>1000)throw StorageFailure();pane.visible=visible;pane.floating=floating;}
@@ -987,6 +999,53 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     }
     return Key(event);
   }
+  void EditGameKeys() {
+    if (!key_settings_) {
+      Alert(@"快捷键配置无法读取，已停用并保留原文件。");
+      return;
+    }
+    auto next = EditBindings(bindings_);
+    if (!next || closing_ || *next == bindings_) return;
+    try {
+      key_settings_->Save(gbrowser::characters::Encode(*next));
+      bindings_ = *next;
+    } catch (...) {
+      Alert(@"无法确认保存快捷键，当前键位未更改。请重新启动后检查。");
+    }
+  }
+  void CancelGameKeys(int id) {
+    auto tab = tabs_.find(id);
+    if (tab != tabs_.end() && tab->second.browser && game_keys_.Owns(tab->second.browser->GetIdentifier()))
+      game_keys_.Cancel();
+  }
+  std::optional<cef::GameKeys::Surface> KeySurface(int id, CefRefPtr<CefBrowser> browser, uint64_t epoch) {
+    if (closing_ || !window_ || options_.smoke || !bindings_.master || login_client_ || helper_installing_ ||
+        !browser->IsValid() || command_view_ != id) return {};
+    auto found = tabs_.find(id);
+    if (found == tabs_.end()) return {};
+    const auto& tab = found->second;
+    if (tab.controller || tab.downloads || tab.helper >= 0 || tab.closing || tab.closed ||
+        tab.browser != browser || tab.navigation_epoch != epoch || !tab.window || tab.window->IsClosed() ||
+        (tab.secondary ? !dual_ || id != secondary_id_ : id != selected_) ||
+        !tab.view || !tab.view->IsVisible() || !tab.view->HasFocus()) return {};
+    const auto clip = GameBounds(tab.secondary);
+    if (tab.window->GetBoundsInScreen() != clip) return {};
+    return ReadGameWindow(NativeWindow(tab.window), tab.view->GetBoundsInScreen(), clip);
+  }
+  bool GameKey(int id, CefRefPtr<CefBrowser> browser, const CefKeyEvent& event) {
+    if (!bindings_.master || options_.smoke || !browser || event.type != KEYEVENT_RAWKEYDOWN) return false;
+    auto found = tabs_.find(id);
+    if (found == tabs_.end() || found->second.browser != browser) return false;
+    const auto epoch = found->second.navigation_epoch;
+    auto self = CefRefPtr<Shell>(this);
+    return game_keys_.OnKey(browser, event, bindings_, [self, id, browser, epoch] {
+      return self->KeySurface(id, browser, epoch);
+    }, [self, id](const auto& surface, int x, int y, bool click) {
+      auto current = self->tabs_.find(id);
+      return current != self->tabs_.end() &&
+             SendGamePointer(NativeWindow(current->second.window), surface, x, y, click);
+    });
+  }
   bool Key(const CefKeyEvent& event) {
     if (event.type != KEYEVENT_RAWKEYDOWN) return false;
     const bool shift = (event.modifiers & EVENTFLAG_SHIFT_DOWN) != 0;
@@ -1035,6 +1094,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
   }
   bool NativeEvent(NSEvent* event) {
     if(event.type!=NSEventTypeOtherMouseDown && event.type!=NSEventTypeOtherMouseUp && event.type!=NSEventTypeLeftMouseDown && event.type!=NSEventTypeRightMouseDown) return false;
+    game_keys_.Cancel();
     if(!window_ || [NSApp modalWindow] || closing_) { middle_pressed_=0; return false; }
     if(skill_overlay_ && skill_overlay_->Owns((__bridge void*)event.window)) return false;
     id handle=(__bridge id)window_->GetWindowHandle();
@@ -1169,6 +1229,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
         found->second.browser->GetMainFrame()->GetURL()==pending.url;
   }
   int PrepareBookmark(int source,int popup,CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,const std::string& target,bool gesture,CefRefPtr<CefClient>& client) {
+    if(!options_.scripts.enabled.bookmarks) return 0;
     const auto found=tabs_.find(source);
     if(found==tabs_.end() || (source!=selected_ && !(dual_ && source==secondary_id_)) || !browser || !frame ||
         !gbrowser::bookmark::IsNavigation(gbrowser::RunMode::GbfOpenNetwork,frame->GetURL(),target,gesture,frame->IsMain()) ||
@@ -1244,6 +1305,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     }
   }
   void Closed(int id, bool popup, int browser_id) {
+    if (game_keys_.Owns(browser_id)) game_keys_.Cancel();
     if(id==login_intent_.tab && login_client_ && !popup){login_client_->Invalidate();if(login_client_->browser())login_client_->browser()->GetHost()->CloseBrowser(true);}
     AbortBookmark(browser_id,-1);bookmark_popups_.erase(id);popups_.erase(browser_id);
 #ifdef STARRYFISH_SHELL_SMOKE
@@ -1298,6 +1360,16 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
       try {
         SaveSettings();
         if (!switch_profile_.empty()) { EnsureBundledExtensionIdentity(*options_.profiles->OpenProfile(switch_profile_)); options_.profiles->Activate(switch_profile_); restart_requested = true; }
+        if (pending_scripts_) {
+          try {
+            options_.scripts.Save(*pending_scripts_);
+            restart_requested = true;
+          } catch (...) {
+            Alert(@"未能写入书签与汉化设置，请重新启动后检查。");
+            exit_code = 2;
+          }
+          pending_scripts_.reset();
+        }
         if(helper_restart_)restart_requested=true;
         if(cleanup_on_close_){cleanup_requested=true;restart_requested=false;}
         if(!cleanup_remnant_.empty()){cleanup_remnant_requested=cleanup_remnant_;cleanup_cancellation_requested=cleanup_cancellation_;restart_requested=false;}
@@ -1309,6 +1381,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     if(id==login_intent_.tab && url!=login_intent_.state.source){CancelLoginProbe();if(login_client_)login_client_->SourceNavigation();}
     auto found=tabs_.find(id); if(found==tabs_.end()) return;
     auto& tab=found->second;
+    if (tab.url != url) CancelGameKeys(id);
     if(tab.url.substr(0,tab.url.find('#'))!=url.substr(0,url.find('#'))) {
       ++tab.icon_epoch; tab.icon_url.clear(); tab.has_icon=false;
       if(tab.button)SetTabIcon(tab,nullptr);
@@ -1366,7 +1439,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     controls_[Back]->SetEnabled(tab->browser && (game || tab->browser->CanGoBack()));
     controls_[Forward]->SetEnabled(tab->browser && (game || tab->browser->CanGoForward()));
   }
-  void CancelClose() { const bool was_closing=closing_;cleanup_remnant_.clear();cleanup_cancellation_=false;cleanup_on_close_=false;closing_ = false; middle_pressed_=0; switch_profile_.clear();helper_restart_=false; for (auto& [id, tab] : tabs_) {tab.closing = false;UpdateCacheView(tab);} if(was_closing && proxy_)proxy_->DocumentReady();UpdateCacheNetwork(); }
+  void CancelClose() { pending_scripts_.reset(); const bool was_closing=closing_;cleanup_remnant_.clear();cleanup_cancellation_=false;cleanup_on_close_=false;closing_ = false; middle_pressed_=0; switch_profile_.clear();helper_restart_=false; for (auto& [id, tab] : tabs_) {tab.closing = false;UpdateCacheView(tab);} if(was_closing && proxy_)proxy_->DocumentReady();UpdateCacheNetwork(); }
   void CloseTabId(int id) {
 #ifdef STARRYFISH_SHELL_SMOKE
     std::cout<<"SHELL diagnostic_close_tab="<<id<<std::endl;
@@ -1376,6 +1449,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     if(tab.button && !tab.fixed && !tab.closing) { tab.closing=true;UpdateCacheView(tab); if(tab.browser) tab.browser->GetHost()->CloseBrowser(false); }
   }
   void CloseAll(bool force) {
+    game_keys_.Cancel();
     if(helper_installing_){helper_close_requested_=true;helper_force_close_|=force;return;}
 #ifdef STARRYFISH_SHELL_SMOKE
     std::cout<<"SHELL diagnostic_close_all="<<force<<std::endl;
@@ -1392,7 +1466,37 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     for (auto browser : live) browser->GetHost()->CloseBrowser(force);
     if(window_)FinalizeClosedTabs();
   }
+  void EditPageScripts() {
+    if (!options_.scripts.state) {
+      Alert(@"当前资料的脚本设置无法读取。已停用书签和汉化，保留原文件。");
+      return;
+    }
+    NSAlert* dialog = [[[NSAlert alloc] init] autorelease];
+    dialog.messageText = @"书签与汉化";
+    dialog.informativeText = @"仅更改当前资料。保存后将关闭所有窗口并重新启动，取消关闭会保留原设置。";
+    auto view = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 320, 64)] autorelease];
+    auto check = [&](NSString* title, int y, bool enabled) {
+      auto button = [NSButton checkboxWithTitle:title target:nil action:nil];
+      button.frame = NSMakeRect(0, y, 320, 26);
+      button.state = enabled ? NSControlStateValueOn : NSControlStateValueOff;
+      [view addSubview:button];
+      return button;
+    };
+    const auto current = options_.scripts.enabled;
+    auto bookmarks = check(@"GBF 书签", 34, current.bookmarks);
+    auto translation = check(@"GBF 汉化", 4, current.translation);
+    dialog.accessoryView = view;
+    [dialog addButtonWithTitle:@"保存并重启"];
+    [dialog addButtonWithTitle:@"取消"];
+    if ([dialog runModal] != NSAlertFirstButtonReturn || closing_) return;
+    const gbrowser::PageFeatures next{bookmarks.state == NSControlStateValueOn,
+                                      translation.state == NSControlStateValueOn};
+    if (current == next) return;
+    pending_scripts_ = next;
+    CloseAll(false);
+  }
   void CommandAction(int command) {
+    game_keys_.Cancel();
     if (closing_) return;
     if(command==CloseTab)for(const auto& [id,window]:auxiliary_windows_){
       if(AuxiliaryNativeWindow(window.browser).isKeyWindow){window.browser->GetHost()->CloseBrowser(false);return;}
@@ -1411,6 +1515,8 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
       return;
     }
     switch (command) {
+      case PageScripts: if (!helper_installing_) EditPageScripts(); break;
+      case GameShortcuts: EditGameKeys(); break;
       case CacheToggle: ToggleCache();break;
       case CacheInfo: {
         if(!cache_) {Alert(@"静态缓存不可用，浏览器仍可从网络加载资源。");break;}
@@ -1602,6 +1708,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     const auto found=tabs_.find(id);return popup || found==tabs_.end()?nullptr:found->second.cache_view;
   }
   void Navigation(int id) {
+    CancelGameKeys(id);
     if(id==login_intent_.tab){CancelLoginProbe();if(login_client_)login_client_->SourceNavigation();}
     if(id==0 && zoom_document_)zoom_document_->Navigation();
     const auto zoom=tabs_.find(id);if(zoom!=tabs_.end()){
@@ -2652,7 +2759,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
       SetToolLabel(tool,!alternate_ || tool.command==TarouHelper || tool.command==ArcarumHelper);
       PaintButton(button);
     }
-    if(!alternate_)functions_->ReorderChildView(rail_space_,7);
+    if(!alternate_)functions_->ReorderChildView(rail_space_,static_cast<int>(std::size(kGameTools))-2);
     functions_->SetVisible(!alternate_);
     window_->Layout(); PositionTabs(); LayoutIconTabs();
   }
@@ -2701,6 +2808,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     CefWindow::CreateTopLevelWindow(new TabWindow(this,id,tab.view)); Select(id);
   }
   void Select(int id) {
+    game_keys_.Cancel();
     auto found=tabs_.find(id); if(found==tabs_.end()||found->second.closing) return;
     if(!found->second.button) return;
     selected_=id;pointer_game_=command_view_=id;
@@ -3002,6 +3110,9 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
           (FeatureMenuItem(HideSecondaryMenu).state==NSControlStateValueOn)==hide_secondary_menu_;
       std::cout<<"SHELL crop_restored="<<crop_restored<<std::endl;if(!crop_restored) exit_code=1;
       if(options_.smoke_resume) UpdateSecondaryMenu(true,0,true);
+      const bool controls_ready=FeatureMenuItem(GameShortcuts) && FeatureMenuItem(PageScripts) &&
+          controls_.count(GameShortcuts) && key_settings_ && !bindings_.master && options_.scripts.Bundle()=="Scripts";
+      std::cout<<"SHELL game_controls="<<controls_ready<<std::endl;if(!controls_ready) exit_code=1;
       const bool cd_default=!skill_enabled_ && !skill_overlay_ && FeatureMenuItem(SkillCooldown).state==NSControlStateValueOff;
       std::cout<<"SHELL cd_default="<<cd_default<<std::endl;if(!cd_default) exit_code=1;
       std::cout<<"SHELL initial="<<initial<<"\nSHELL pinned="<<pinned<<"\nSHELL favicon="<<Current()->has_icon<<"\nSHELL settings_restored="<<restored<<std::endl;
@@ -3471,6 +3582,10 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     CefPostDelayedTask(TID_UI,base::BindOnce([](CefRefPtr<Shell> self,int next){self->Smoke(next,0);},CefRefPtr<Shell>(this),stage),100);
   }
   ShellOptions options_;
+  std::unique_ptr<AtomicState> key_settings_;
+  gbrowser::characters::Bindings bindings_ = gbrowser::characters::Defaults();
+  cef::GameKeyRouter game_keys_;
+  std::optional<gbrowser::PageFeatures> pending_scripts_;
   AtomicState settings_,pane_settings_,display_settings_,cache_settings_,crop_settings_,helper_settings_;
   std::array<HelperPane,2> helpers_;
   gbrowser::TarouPaneBinding tarou_binding_;
@@ -3600,6 +3715,9 @@ void TabWindow::OnWindowCreated(CefRefPtr<CefWindow> window) {
 }
 bool TabWindow::CanResize(CefRefPtr<CefWindow>){return owner_->IsHelper(id_);}
 void TabWindow::OnWindowBoundsChanged(CefRefPtr<CefWindow> window,const CefRect&){if(owner_->IsHelper(id_))window->Layout();}
+void TabWindow::OnWindowActivationChanged(CefRefPtr<CefWindow>, bool active) {
+  if (!active) owner_->CancelGameKeys(id_);
+}
 void TabWindow::OnWindowDestroyed(CefRefPtr<CefWindow>) { view_=nullptr; owner_->TabWindowDestroyed(id_); }
 CefRefPtr<CefWindow> TabWindow::GetParentWindow(CefRefPtr<CefWindow>,bool* menu,bool*) { *menu=false; return owner_->IsHelper(id_)?nullptr:owner_->ParentWindow(); }
 void PageClient::OnBeforeClose(CefRefPtr<CefBrowser> browser) { owner_->Closed(tab_,popup_,browser->GetIdentifier()); }
@@ -3679,10 +3797,10 @@ void PageClient::OnDownloadUpdated(CefRefPtr<CefBrowser>,CefRefPtr<CefDownloadIt
   owner_->FixtureDownloadUpdated(item,callback);
 }
 #endif
-bool PageClient::OnPreKeyEvent(CefRefPtr<CefBrowser>,const CefKeyEvent& event,CefEventHandle,bool*) {
+bool PageClient::OnPreKeyEvent(CefRefPtr<CefBrowser> browser,const CefKeyEvent& event,CefEventHandle,bool*) {
   if(popup_ || tab_<=0) return false;
   if(event.type==KEYEVENT_RAWKEYDOWN) owner_->Input(tab_);
-  return owner_->Key(event);
+  return owner_->GameKey(tab_, browser, event) || owner_->Key(event);
 }
 void AuxiliaryClient::OnAfterCreated(CefRefPtr<CefBrowser> browser){owner_->BeginAuxiliary(browser,access_);}
 void AuxiliaryClient::OnBeforeClose(CefRefPtr<CefBrowser> browser){owner_->AuxiliaryClosed(browser);}
@@ -3735,7 +3853,9 @@ class ShellApp : public CefApp, public CefBrowserProcessHandler {
   CefRefPtr<CefClient> GetDefaultClient() override { return shell_ ? new AuxiliaryClient(shell_.get()) : nullptr; }
   void OnBeforeCommandLineProcessing(const CefString& process,CefRefPtr<CefCommandLine> command) override {
     if(!process.empty()) return;
-    std::string extensions=options_.resources+"/zeroomega,"+options_.resources+"/Scripts";
+    std::string extensions=options_.resources+"/zeroomega";
+    const auto bundle=options_.scripts.Bundle();
+    if(!bundle.empty())extensions+=","+options_.resources+"/"+bundle;
     for(const auto& path:options_.helper_sources)if(!path.empty())extensions+=","+path.string();
     command->AppendSwitchWithValue("load-extension",extensions);
     command->AppendSwitch("no-first-run"); command->AppendSwitch("no-default-browser-check");

@@ -1,10 +1,13 @@
 #include "data_cleanup.h"
+#include "game_shortcuts.h"
+#include "page_settings.h"
 #include "fixture_fingerprint.h"
 #include "cache_disk.h"
 #include "cache_record_model.h"
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <fstream>
 #include <source_location>
 #include <fcntl.h>
@@ -46,6 +49,32 @@ fs::path NewRequest(){
 }
 int main(){
   umask(0077);
+  {
+    Fixture f;
+    auto profile=f.profiles->OpenProfile(f.profiles->selected());
+    PageSettings scripts;
+    scripts.Load(profile);
+    Check(scripts.state && scripts.Bundle()=="Scripts");
+    for (const auto& [bits, name] : std::map<std::string, std::string>{
+        {"00", ""}, {"01", "ScriptsTranslation"}, {"10", "ScriptsBookmarks"}, {"11", "Scripts"}}) {
+      scripts.Save(*gbrowser::PageFeatures::Decode(bits));
+      PageSettings reopened;
+      reopened.Load(profile);
+      Check(reopened.state && reopened.Bundle()==name && reopened.enabled.Encode()==bits);
+    }
+    f.root->CreateFile("game-keys.state",gbrowser::characters::Encode(gbrowser::characters::Defaults()));
+    Check(f.Run().complete);
+  }
+  {
+    Fixture f;
+    auto profile=f.profiles->OpenProfile(f.profiles->selected());
+    profile->CreateFile("scripts.state","damaged");
+    PageSettings scripts;
+    scripts.Load(profile);
+    Check(!scripts.state && scripts.Bundle().empty() && profile->Read("scripts.state")=="damaged");
+    f.root->CreateFile("game-keys.state","SFKEYS3,0");
+    auto result=f.Run();Check(!result.started && !result.complete);f.Untouched();
+  }
   {Fixture f;auto r=f.Run();Check(r.complete && r.started && r.remaining.empty() && !fs::exists(f.root->path()) && !fs::exists(f.cache_root->path()));Check(Read(f.base/"unrelated")=="preserve");}
   for(int kind=0;kind<7;++kind){
     Fixture f;auto browser=f.Browser();

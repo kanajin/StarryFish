@@ -14,6 +14,7 @@
 #include "login_client.h"
 #include "game_ui.h"
 #include "game_keys.h"
+#include "game_key_catalog.h"
 #include "cooldown_observer.h"
 #include "capture_transport.h"
 #include "include/views/cef_overlay_controller.h"
@@ -57,20 +58,6 @@ enum Command { Reload = 1, Add, Minimize, Maximize, Close, Theme, Menu, Title,
                FirstProxy = 100, FirstDownload = 200, KeyToggle = 300, KeyBind = 330, KeyClear = 360,
                KeyItem = 390, FirstAccelerator = 500, FirstTab = 1000 };
 namespace keys = gbrowser::characters;
-constexpr const char* kActions[] = {
-  "选择角色 1", "选择角色 2", "选择角色 3", "选择角色 4", "刷新", "战斗 Back", "Quick 召唤", "召唤石面板",
-  "角色技能 1", "角色技能 2", "角色技能 3", "角色技能 4", "治疗药水", "群体回复药水", "Elixir",
-  "回复道具", "攻击或取消攻击", "FC 和专用确认", "奥义发动或温存", "战斗 Menu", "活动药水 1", "活动药水 2", "活动药水 3"
-};
-static_assert(std::size(kActions) == keys::kCount);
-std::string BindingName(unsigned key) {
-  if (!key) return "未绑定";
-  if (key == 0x1b) return "Esc";
-  if (key == 0xc0) return "`";
-  if (key >= 0x70 && key <= 0x87) return "F" + std::to_string(key - 0x6f);
-  if ((key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9')) return std::string(1, static_cast<char>(key));
-  return "键 " + std::to_string(key);
-}
 CefRefPtr<CefValue> NativeProxy(const ProxyOption& option) {
   auto dict = CefDictionaryValue::Create();
   dict->SetString("mode", option.mode);
@@ -382,12 +369,14 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
           pointer_.available() ? "启用游戏快捷键" : "XTest 不可用");
       shortcuts->SetEnabled(KeyMaster, pointer_.available() && keys_writable_);
       shortcuts->SetChecked(KeyMaster, bindings_.master && pointer_.available());
-      const auto group = [&](int command, const char* title, std::initializer_list<int> slots) {
-        auto entries = shortcuts->AddSubMenu(command, title);
-        if (!entries) return;
-        for (int slot : slots) {
-          auto actions = entries->AddSubMenu(KeyItem + slot, std::string(kActions[slot]) + " · " +
-              (bindings_.enabled[slot] ? BindingName(bindings_[slot]) : "已关闭"));
+      static_assert(GroupPotion - GroupGeneral + 1 == std::size(keys::kGroupNames));
+      for (int group = 0; group <= GroupPotion - GroupGeneral; ++group) {
+        auto entries = shortcuts->AddSubMenu(GroupGeneral + group, keys::kGroupNames[group]);
+        if (!entries) continue;
+        for (int slot = 0; slot < static_cast<int>(keys::kCount); ++slot) {
+          if (keys::BindingGroup(slot) != group) continue;
+          auto actions = entries->AddSubMenu(KeyItem + slot, std::string(keys::kActionNames[slot]) + " · " +
+              (bindings_.enabled[slot] ? keys::BindingName(bindings_[slot]) : "已关闭"));
           entries->SetEnabled(KeyItem + slot, keys_writable_);
           if (!actions) continue;
           actions->AddCheckItem(KeyToggle + slot, "启用");
@@ -395,11 +384,7 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
           actions->AddItem(KeyBind + slot, "更改按键…");
           actions->AddItem(KeyClear + slot, "清除绑定");
         }
-      };
-      group(GroupGeneral, "通用操作", {4,5,6,7,15,16,17,18,19});
-      group(GroupCharacter, "角色选择", {0,1,2,3});
-      group(GroupSkill, "角色技能", {8,9,10,11});
-      group(GroupPotion, "回复道具", {12,13,14,20,21,22});
+      }
       shortcuts->AddItem(KeyDefaults, "恢复默认并关闭总开关");
       shortcuts->SetEnabled(KeyDefaults, keys_writable_);
     }
@@ -419,8 +404,8 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
       };
       add(HideMoba, "隐藏左侧 Moba 栏", options_.moba);
       add(HideSecondary, "隐藏副窗口右侧菜单并收窄", options_.menu);
-      add(Bookmarks, "GBF 书签", options_.bookmarks);
-      add(Translation, "GBF 汉化", options_.translation);
+      add(Bookmarks, "GBF 书签", options_.scripts.bookmarks);
+      add(Translation, "GBF 汉化", options_.scripts.translation);
       features->AddSeparator();
       features->AddCheckItem(CacheToggle, "缓存公开 GBF 静态资源（直连）");
       features->SetEnabled(CacheToggle, cache_ != nullptr);
@@ -485,11 +470,11 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
     const auto url = frame->GetURL().ToString();
     const auto mode = gbrowser::RunMode::GbfOpenNetwork;
     if (gbrowser::bookmark::IsWindowName<char>(name)) {
-      if (options_.bookmarks && tab->button && gbrowser::bookmark::IsNavigation(mode, url, target, gesture, true) &&
+      if (options_.scripts.bookmarks && tab->button && gbrowser::bookmark::IsNavigation(mode, url, target, gesture, true) &&
           WebUrl(target)) {
         CefPostTask(TID_UI, base::BindOnce([](CefRefPtr<ShellWindow> self, CefRefPtr<CefBrowser> opener,
                                              shell::DocumentTicket ticket, std::string destination) {
-          if (!self->window_ || !self->options_.bookmarks) return;
+          if (!self->window_ || !self->options_.scripts.bookmarks) return;
           auto* source = self->Find(opener);
           if (source && source->id == self->active_ && source->epoch.Current(ticket) && self->GameFrame(*source))
             self->AddTab(destination);
@@ -558,7 +543,7 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
     return true;
   }
   void BrowserClosed(CefRefPtr<CefBrowser> browser) override {
-    if (key_browser_ == browser->GetIdentifier()) CancelKeys();
+    if (game_keys_.Owns(browser->GetIdentifier())) CancelKeys();
     router_->Remove(browser->GetIdentifier());
     auto* tab = Find(browser);
     if (!tab) return;
@@ -650,7 +635,7 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
     if (proxy_ && proxy_->uncertain() && url != "about:blank") return false;
     const bool allowed = WebUrl(url) || url == "about:blank" || url == initial_;
     if (allowed) if (auto* tab = Find(browser)) {
-      if (key_browser_ == browser->GetIdentifier()) CancelKeys();
+      if (game_keys_.Owns(browser->GetIdentifier())) CancelKeys();
       router_->Remove(browser->GetIdentifier());
       tab->epoch.Invalidate();
       if (tab->cooldown) { tab->cooldown->Detach(); tab->cooldown = nullptr; }
@@ -771,7 +756,7 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
         else if (command < KeyClear) {
           StopSearch();
           editing_ = static_cast<int>(slot);
-          address_->SetText(std::string(kActions[slot]) + " · 按下新键，按退格键取消");
+          address_->SetText(std::string(keys::kActionNames[slot]) + " · 按下新键，按退格键取消");
           address_->SetReadOnly(true);
           address_->RequestFocus();
           return;
@@ -927,11 +912,7 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
       if (self->window_ && self->tabs_.empty() && !self->secondary_ && !self->login_) self->window_->Close();
     }, CefRefPtr<ShellWindow>(this)));
   }
-  void CancelKeys() {
-    if (keys_) keys_->Cancel();
-    keys_ = nullptr;
-    key_browser_ = 0;
-  }
+  void CancelKeys() { game_keys_.Cancel(); }
   void StopBinding() {
     if (editing_ < 0) return;
     editing_ = -1;
@@ -983,23 +964,10 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
   }
   bool GameKey(CefRefPtr<CefBrowser> browser, const CefKeyEvent& event) override {
     if (editing_ >= 0 && !address_->HasFocus()) StopBinding();
-    if (!bindings_.master || !pointer_.available() || event.type != KEYEVENT_RAWKEYDOWN ||
-        event.focus_on_editable_field || event.is_system_key ||
-        (event.modifiers & (EVENTFLAG_CONTROL_DOWN | EVENTFLAG_ALT_DOWN | EVENTFLAG_SHIFT_DOWN |
-                            EVENTFLAG_COMMAND_DOWN))) return false;
     auto* tab = Find(browser);
-    if (!tab || !GameFrame(*tab)) return false;
-    const auto mask = keys::Actions(bindings_, event.windows_key_code);
-    if (!mask || (!(mask & (1u << 4)) && tab->route.empty())) return false;
-    if (event.modifiers & EVENTFLAG_IS_REPEAT) return true;
-    if (keys_ && keys_->running() && key_browser_ == browser->GetIdentifier()) {
-      keys_->Push(mask);
-      return true;
-    }
-    CancelKeys();
-    key_browser_ = browser->GetIdentifier();
+    if (!tab || !GameFrame(*tab) || !pointer_.available()) return false;
     auto self = CefRefPtr<ShellWindow>(this);
-    keys_ = new cef::GameKeys(browser, [self, browser, ticket = tab->ticket] {
+    return game_keys_.OnKey(browser, event, bindings_, [self, browser, ticket = tab->ticket] {
       return self->KeySurface(browser, ticket);
     }, [self](const auto& target, int x, int y, bool click) {
       if (!self->window_) return false;
@@ -1008,8 +976,6 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
       return self->pointer_.Dispatch(self->window_->GetWindowHandle(),
           {target.origin_x, target.origin_y, target.cursor_x, target.cursor_y}, x, y, click);
     });
-    if (!keys_->Push(mask)) { CancelKeys(); return false; }
-    return true;
   }
   void StopSearch() {
     if (!finding_) return;
@@ -1039,7 +1005,7 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
       }
     } catch (const std::exception&) {
       features_writable_ = false;
-      options_.bookmarks = options_.translation = false;
+      options_.scripts.bookmarks = options_.scripts.translation = false;
       std::cerr << "Page settings unavailable; original retained\n";
     }
   }
@@ -1072,15 +1038,15 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
     if (hide_loading_) ApplyDisplay(frame);
     ApplyRole(tab, frame);
     const auto url = frame->GetURL();
-    if (options_.bookmarks && tab.button) frame->ExecuteJavaScript(kBookmarks, url, 0);
-    if (document_end && options_.translation) frame->ExecuteJavaScript(kTranslation, url, 0);
+    if (options_.scripts.bookmarks && tab.button) frame->ExecuteJavaScript(kBookmarks, url, 0);
+    if (document_end && options_.scripts.translation) frame->ExecuteJavaScript(kTranslation, url, 0);
   }
   void ToggleFeature(int action) {
     auto next = options_;
     if (action == HideMoba) next.moba = !next.moba;
     if (action == HideSecondary) next.menu = !next.menu;
-    if (action == Bookmarks) next.bookmarks = !next.bookmarks;
-    if (action == Translation) next.translation = !next.translation;
+    if (action == Bookmarks) next.scripts.bookmarks = !next.scripts.bookmarks;
+    if (action == Translation) next.scripts.translation = !next.scripts.translation;
     if (!SaveFeatures(next)) return;
     if (action == HideSecondary && secondary_) {
       const int cut = next.menu ? gbrowser::panes::MenuCut(game_width_, measured_menu_) : 0;
@@ -1450,8 +1416,8 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
   bool skill_ = false, watch_left_ = false;
   WindowPointer pointer_;
   keys::Bindings bindings_ = keys::Defaults();
-  CefRefPtr<cef::GameKeys> keys_;
-  int key_browser_ = 0, editing_ = -1;
+  cef::GameKeyRouter game_keys_;
+  int editing_ = -1;
   bool keys_writable_ = true;
   std::optional<Pointer> prior_;
   int middle_tab_ = 0;
