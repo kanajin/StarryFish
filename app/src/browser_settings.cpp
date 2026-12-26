@@ -1,4 +1,5 @@
 #include "browser_settings.h"
+#include "core.h"
 #include <windows.h>
 #include <bcrypt.h>
 #include <array>

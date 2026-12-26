@@ -32,6 +32,30 @@ with Cygames, Mobage, Microsoft, or the authors of these components.
   The Evergreen Runtime is a separately installed Microsoft product and is
   not bundled. No Microsoft SDK binaries are committed to this repository.
 
+## macOS closed-storage development checks
+
+macOS bundles derive runtime extension manifests by adding a fixed public
+namespace `key` to ZeroOmega and the host's Scripts extension. This stabilizes
+unpacked extension IDs when the app is moved; it does not sign the extension
+or authenticate callers. Original manifests are retained in
+`Contents/Resources/UpstreamManifests`. ZeroOmega code, permissions, upstream
+archive/source and notices remain unchanged. The macOS derivation is defined
+by `hosts/macos/bundled_extensions.json` and `hosts/macos/build.py`; Windows
+packaging retains its existing manifests.
+
+- **LevelDB 1.23**, The LevelDB Authors: https://github.com/google/leveldb
+  (commit `99b3c03b3284f5886f9ef9a4ef703d57373e61be`) — BSD-3-Clause,
+  full notice in `licenses/LevelDB-BSD.txt`.
+- **Snappy 1.3.1**, Google Inc.: https://github.com/google/snappy
+  (commit `9c28114a38866f6deeaa826db918293bc28ae410`) — BSD-3-Clause,
+  full notice in `licenses/Snappy-BSD.txt`.
+
+These pinned sources are downloaded for the macOS native closed-storage reader
+and its checks. The reader currently links only into `ClosedStorageChecks`, not
+the browser application. Database recovery is performed on an in-memory image;
+the source is not opened by LevelDB for writing. This is not yet a complete
+profile migration feature.
+
 ## Downloaded directly on the user's computer
 
 - **Tarou**: https://github.com/Waaatanuki/Chrome-Extension-Tarou

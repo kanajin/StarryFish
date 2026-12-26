@@ -1,6 +1,6 @@
 #include "backup_data.h"
-#include "core.h"
-#include <windows.h>
+#include "profile_text.h"
+#include "backup_crypto.h"
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -45,7 +45,7 @@ std::vector<BackupSource> Sources(const BackupDocument& document) {
 struct Buffer {
   BackupBytes bytes;
   explicit Buffer(size_t size) : bytes(size) {}
-  ~Buffer() { if (!bytes.empty()) SecureZeroMemory(bytes.data(), bytes.size()); }
+  ~Buffer() { if (!bytes.empty()) backup_crypto::Erase(bytes.data(), bytes.size()); }
 };
 void GrowSize(size_t& total, size_t count) {
   Require(count <= kBackupPayloadLimit - total, "Backup document exceeds 16 MiB"); total += count;
@@ -139,8 +139,8 @@ void CheckBackupCoverage(const BackupDocument& document, const BackupPlan& trust
 }
 SensitiveBytes EncodeBackupDocument(const BackupDocument& document) {
   const auto sources = Sources(document);
-  const auto name = WideToUtf8(document.name);
   size_t total = FrameSize(document.name, sources);
+  const auto name = WideToUtf8(document.name);
   for (const auto& record : document.records) GrowSize(total, record.data.bytes().size());
   Buffer encoded(total); auto& bytes = encoded.bytes;
   std::copy(kMagic.begin(), kMagic.end(), bytes.begin()); size_t position = 8;

@@ -140,6 +140,13 @@ check('secondary menu measurement uses verified public submenu geometry and reje
   c.menu(780, 120); assert.equal(c.messages[1], 'gbrowser:submenu:120');
   c.run(); assert.equal(c.messages[2], 'gbrowser:submenu:120'); // Restore remeasures even at unchanged CSS width.
 });
+check('CEF geometry result is numeric and does not require a native message bridge', () => {
+  const c = gameUi(); delete c.state.window.chrome; c.run();
+  c.menu(750, 150);
+  const result = vm.runInContext(source('game_ui.js') + '();', c.state);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), {moba: 64, menu: 150, width: 900});
+  assert.equal(c.messages.length, 0);
+});
 check('bookmark editor stays inside each game viewport after Moba crop and late CSS zoom without mutation loops', () => {
   const c = gameUi(); c.run();
   for (const width of [320, 517, 850]) for (const zoom of [1, 1.25, 2.7, 3]) {

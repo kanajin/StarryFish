@@ -1,0 +1,180 @@
+name: macOS development checks
+
+on:
+  push:
+    branches: ['main', 'dev/macOS']
+    tags: ['macos-preview-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]']
+    paths: &sources
+      - 'app/**'
+      - 'hosts/macos/**'
+      - 'hosts/webview2/src/**'
+      - 'hosts/webview2/checks/**'
+      - 'tools/**'
+      - 'assets/**'
+      - 'licenses/**'
+      - 'THIRD_PARTY_NOTICES.md'
+      - '.github/workflows/macos.yml'
+  pull_request:
+    paths: *sources
+  workflow_dispatch:
+    inputs:
+      gui:
+        description: 'Run isolated P0 and shell GUI probes (requires WindowServer)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          architecture: arm64
+      - name: Check runner tools and architecture
+        run: |
+          python3 -c 'import platform, sys; assert platform.system() == "Darwin" and platform.machine() == "arm64"; assert sys.version_info >= (3, 12); print(sys.version)'
+          cmake --version
+          ninja --version
+          node --version
+      - name: Check public source boundaries
+        run: python3 -B tools/privacy_scan.py
+      - name: Fetch pinned dependencies
+        run: python3 -B hosts/macos/build.py fetch
+      - name: Build development bundles and run native checks
+        run: python3 -B hosts/macos/build.py build
+      - name: Check bundle isolation and shared scripts
+        run: |
+          python3 -B hosts/macos/checks/process_lifecycle.py
+          python3 -B hosts/macos/checks/build_inputs.py
+          node hosts/webview2/checks/scripts.js
+          node hosts/webview2/checks/tarou_debugger.js
+          node hosts/webview2/checks/helper_windows.js
+          node hosts/macos/checks/helper_ready.js
+          node hosts/macos/checks/arcarum_window.js
+          node hosts/macos/checks/zeroomega_idb_fixture.js
+          node hosts/macos/checks/backup_interop.js hosts/macos/.build/native/BackupChecks
+          node hosts/webview2/checks/login_resume.js
+          node hosts/webview2/checks/user_scripts.js hosts/macos/.build/StarryFish.app/Contents/Resources/Scripts
+      - name: Run isolated engine probe
+        if: github.event_name == 'workflow_dispatch' && inputs.gui
+        run: python3 -B hosts/macos/p0.py
+      - name: Measure extension startup isolation capability
+        if: github.event_name == 'workflow_dispatch' && inputs.gui
+        run: python3 -B hosts/macos/storage_guard_probe.py
+      - name: Check IndexedDB clone reads without original extension code
+        if: github.event_name == 'workflow_dispatch' && inputs.gui
+        run: python3 -B hosts/macos/indexed_db_probe.py
+      - name: Read fixed ZeroOmega synthetic IndexedDB through inert copies
+        if: github.event_name == 'workflow_dispatch' && inputs.gui
+        run: python3 -B hosts/macos/zeroomega_indexeddb_probe.py
+      - name: Run isolated shell probe
+        if: github.event_name == 'workflow_dispatch' && inputs.gui
+        run: python3 -B hosts/macos/shell_smoke.py
+      - name: Run isolated native login popup and recovery probe
+        if: github.event_name == 'workflow_dispatch' && inputs.gui
+        run: python3 -B hosts/macos/login_smoke.py
+      - name: Run isolated dual-window restart probe
+        if: github.event_name == 'workflow_dispatch' && inputs.gui
+        run: python3 -B hosts/macos/dual_smoke.py
+      - name: Run isolated cleanup and preparation cancellation probe
+        if: github.event_name == 'workflow_dispatch' && inputs.gui
+        run: python3 -B hosts/macos/cleanup_smoke.py
+      - name: Run isolated helper compatibility probe
+        if: github.event_name == 'workflow_dispatch' && inputs.gui
+        run: python3 -B hosts/macos/helper_smoke.py
+      - name: Check native public HTTPS helper installation in disposable storage
+        if: github.event_name == 'workflow_dispatch' && inputs.gui
+        run: python3 -B hosts/macos/checks/helper_download.py
+      - name: Keep build identity and synthetic reports
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: StarryFish-macos-arm64-development-checks
+          path: |
+            hosts/macos/.build/build-receipt.json
+            hosts/macos/.build/p0-result.json
+            hosts/macos/.build/storage-guard-result.json
+            hosts/macos/.build/indexeddb-probe-result.json
+            hosts/macos/.build/zeroomega-indexeddb-result.json
+            hosts/macos/.build/shell-result.json
+            hosts/macos/.build/login-result.json
+            hosts/macos/.build/dual-result.json
+            hosts/macos/.build/cleanup-result.json
+            hosts/macos/.build/helper-result.json
+            hosts/macos/.build/helper-download-result.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+      - name: Package and verify the tagged preview
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          preview_date="${GITHUB_REF_NAME#macos-preview-}"
+          python3 -c 'import datetime, sys; datetime.datetime.strptime(sys.argv[1], "%Y%m%d")' "$preview_date"
+          preview_dir="$RUNNER_TEMP/macos-preview"
+          unpack_dir="$RUNNER_TEMP/macos-preview-unpacked"
+          mkdir "$preview_dir" "$unpack_dir"
+          asset="StarryFish-macOS-arm64-preview.${preview_date}.zip"
+          ditto -c -k --norsrc --noextattr --keepParent hosts/macos/.build/StarryFish.app "$preview_dir/$asset"
+          ditto -x -k "$preview_dir/$asset" "$unpack_dir"
+          PYTHONPATH=hosts/macos python3 -B - "$unpack_dir" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+          from build import BUILD, inventory
+
+          root = Path(sys.argv[1])
+          app = root / 'StarryFish.app'
+          receipt = json.loads((BUILD / 'build-receipt.json').read_bytes())
+          if list(root.iterdir()) != [app] or inventory(app) != receipt['candidate_bundle']:
+              raise SystemExit('ZIP contents do not match the verified candidate')
+          PY
+          codesign --verify --deep --strict "$unpack_dir/StarryFish.app"
+          cp hosts/macos/PREVIEW.md "$preview_dir/PREVIEW.md"
+          cd "$preview_dir"
+          shasum -a 256 "$asset" > SHA256SUMS.txt
+      - name: Transfer verified preview files
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos-preview
+          path: ${{ runner.temp }}/macos-preview/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'macos-preview-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-preview
+          path: preview
+      - name: Publish the macOS prerelease
+        working-directory: preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          preview_date="${GITHUB_REF_NAME#macos-preview-}"
+          asset="StarryFish-macOS-arm64-preview.${preview_date}.zip"
+          sha256sum --check SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" "$asset" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
+            --title "StarryFish macOS arm64 preview $preview_date" --notes-file PREVIEW.md
