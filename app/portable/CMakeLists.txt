@@ -1,12 +1,43 @@
-# Compile the same source bytes used by gbrowser_core; no platform stubs.
-add_library(starryfish_policy STATIC
-  ../src/capture_session.cpp
-  ../src/gbf_policy.cpp
-  ../src/static_cache_policy.cpp
-  ../src/proxy_initialization.cpp
-  ../src/proxy_preference_model.cpp
-  ../src/component_update.cpp
-  ../src/tarou_pane.cpp)
-target_include_directories(starryfish_policy PUBLIC ../src)
+cmake_minimum_required(VERSION 3.21)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  project(StarryFishPolicy LANGUAGES CXX)
+  enable_testing()
+endif()
+
+get_filename_component(repo "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${repo}/VERSION"
+             "${CMAKE_CURRENT_SOURCE_DIR}/sources.txt" "${repo}/app/src/loading_display.js")
+file(READ "${repo}/app/src/loading_display.js" loading_script)
+string(FIND "${loading_script}" [=[)sfloading"]=] delimiter)
+if(NOT delimiter EQUAL -1)
+  message(FATAL_ERROR "Unexpected raw string delimiter in loading_display.js")
+endif()
+configure_file(loading_script.h.in loading_script.h @ONLY)
+file(READ "${repo}/VERSION" product_version)
+string(STRIP "${product_version}" product_version)
+if(NOT product_version MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
+  message(FATAL_ERROR "Invalid StarryFish VERSION")
+endif()
+
+# Also used by the three host build receipts. No host SDK, platform macros or
+# system libraries are part of this target.
+file(STRINGS sources.txt policy_sources)
+list(TRANSFORM policy_sources PREPEND "${repo}/")
+add_library(starryfish_policy STATIC ${policy_sources})
+target_include_directories(starryfish_policy PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
+                          PUBLIC "${repo}/app/src" "${repo}/hosts/common")
+target_compile_definitions(starryfish_policy PRIVATE STARRYFISH_VERSION="${product_version}")
 target_compile_features(starryfish_policy PUBLIC cxx_std_17)
-set_target_properties(starryfish_policy PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES)
+
+add_executable(SharedPolicyChecks ../checks/desktop.cpp)
+target_link_libraries(SharedPolicyChecks PRIVATE starryfish_policy)
+foreach(target starryfish_policy SharedPolicyChecks)
+  set_target_properties(${target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+  if(MSVC)
+    set_property(TARGET ${target} PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)
+    target_compile_options(${target} PRIVATE /utf-8 /W4 /WX /EHsc)
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Werror)
+  endif()
+endforeach()
+add_test(NAME SharedPolicyChecks COMMAND SharedPolicyChecks)

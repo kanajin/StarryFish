@@ -1,5 +1,6 @@
 #pragma once
 #include "extension_page.h"
+#include "browser_policy.h"
 #include "gbf_policy.h"
 #include "profile_text.h"
 #include "profile_model.h"
@@ -69,11 +70,8 @@ const std::string& DevelopmentHomeUrl();
 // Inputs/return are visual-order keys, not necessarily browser lifecycle IDs.
 // Pass only positions available for activation; zero means no neighbor.
 int AdjacentTabAfterClose(const std::vector<int>& available, int closed);
-enum class Shortcut {
-  None, Address, NewTab, ReopenTab, CloseTab, CloseWindow, NextTab, PreviousTab, Back, Forward, Reload, ReloadFresh,
-  Find, FindNext, FindPrevious, ZoomIn, ZoomOut, ZoomReset
-};
-Shortcut MatchShortcut(int key, bool control, bool shift, bool alt, bool unsupported_modifier = false);
+using starryfish::browser::Shortcut;
+using starryfish::browser::MatchShortcut;
 // Only the six local actions already permitted as DefaultPageAction.
 const char* NativePageCommandName(Shortcut action);
 enum class OfflineChromeAction {

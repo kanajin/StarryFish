@@ -1,4 +1,5 @@
 #include "user_state.h"
+#include "browser_policy.h"
 #include "core.h"
 #include <windows.h>
 #include <bcrypt.h>
@@ -154,11 +155,12 @@ bool DecodeDarkAppearance(const std::string& bytes) {
   return bytes == EncodeDarkAppearance(true);
 }
 std::string EncodeHiddenLoading(bool hidden) {
-  return hidden ? "STARRYFISH-LOADING-1\nhidden\n" : "STARRYFISH-LOADING-1\nvisible\n";
+  return starryfish::browser::EncodeHiddenLoading(hidden);
 }
 bool DecodeHiddenLoading(const std::string& bytes) {
-  Require(bytes == EncodeHiddenLoading(false) || bytes == EncodeHiddenLoading(true));
-  return bytes == EncodeHiddenLoading(true);
+  const auto hidden = starryfish::browser::DecodeHiddenLoading(bytes);
+  Require(hidden.has_value());
+  return *hidden;
 }
 
 }

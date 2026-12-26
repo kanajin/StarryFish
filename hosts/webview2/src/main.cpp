@@ -8,6 +8,7 @@
 #include <WebView2.h>
 #include <WebView2EnvironmentOptions.h>
 #include "core.h"
+#include "browser_policy.h"
 #include "application_layout.h"
 #include "proxy_initialization.h"
 #include "proxy_preset.h"
@@ -1100,7 +1101,7 @@ class Host {
   void ApplyLoadingDisplay(size_t index) noexcept {
     if (closing_ || !gbrowser::webview::GameSurface(index) || !views_[index].core) return;
     try {
-      const auto script = Utf8ToWide(std::string(kLoadingDisplayScript) + (hide_loading_ ? "(true);" : "(false);"));
+      const auto script = Utf8ToWide(starryfish::browser::LoadingDisplayScript(hide_loading_));
       // The script independently checks the exact top-level origin; navigation
       // between this call and execution cannot modify another site's document.
       if (FAILED(views_[index].core->ExecuteScript(script.c_str(), nullptr)))
@@ -1109,7 +1110,7 @@ class Host {
   }
   void InstallLoadingDisplay(size_t index) {
     const auto generation = view_generations_[index];
-    const auto script = Utf8ToWide(std::string(kLoadingDisplayScript) + "();");
+    const auto script = Utf8ToWide(starryfish::browser::LoadingDisplayScript(std::nullopt));
     const auto callback = callbacks_.Track();
     const auto result = views_[index].core->AddScriptToExecuteOnDocumentCreated(script.c_str(),
         Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>(
@@ -1498,7 +1499,7 @@ class Host {
     const auto recovery = login_resume_;
     if (!recovery.Matches(view_generations_[0], navigation_epochs_[0], login_attempt_, source)) return;
     const auto callback = callbacks_.Track();
-    const auto result = views_[0].core->ExecuteScript(gbrowser::webview::kLoginChannelVisible,
+    const auto result = views_[0].core->ExecuteScript(Utf8ToWide(kLoginChannelVisibleScript).c_str(),
         Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
             [this, callback, recovery](HRESULT error, LPCWSTR json) -> HRESULT {
               if (!callback.Complete()) return S_OK;
@@ -2594,7 +2595,7 @@ class Host {
     const auto position = static_cast<size_t>(item - tab_order_.begin());
     tab_order_.erase(item);
     ++favicon_epochs_[index]; theme_.ClearTabIcon(index);
-    if (active_ == index) SelectTab(tab_order_[(std::min)(position, tab_order_.size() - 1)]);
+    if (active_ == index) SelectTab(tab_order_[starryfish::browser::NeighborAfterClose(position, tab_order_.size())]);
     else RebuildTabs();
   }
   void CloseTab(size_t index, uint64_t generation) {
@@ -2618,17 +2619,14 @@ class Host {
   }
   void SubmitAddress() {
     if (closing_ || failed_ || !views_[active_].core || settings_tabs_[active_] != SettingsTab::None) return;
-    auto text = WindowText(address_);
-    const auto first = text.find_first_not_of(L" ");
-    if (first == std::wstring::npos) return;
-    text = text.substr(first, text.find_last_not_of(L" ") - first + 1);
-    if (text != L"about:blank" && text.find(L"://") == std::wstring::npos) text = L"https://" + text;
-    const auto url = WideToUtf8(text);
-    if ((url != "about:blank" && !IsBrowserNetworkUrl(url)) || !Document(url)) {
+    const auto text = WindowText(address_);
+    if (text.find_first_not_of(L" ") == std::wstring::npos) return;
+    const auto url = starryfish::browser::SubmittedAddress(WideToUtf8(text));
+    if (!url || !Document(*url)) {
       Notice(L"此地址当前不可打开；网页地址需要使用HTTP或HTTPS"); return;
     }
     drafts_[active_] = false;
-    Check(views_[active_].core->Navigate(text.c_str())); FocusActive();
+    Check(views_[active_].core->Navigate(Utf8ToWide(*url).c_str())); FocusActive();
   }
   static std::wstring WindowText(HWND control) {
     const auto size = GetWindowTextLengthW(control);
@@ -2827,7 +2825,7 @@ class Host {
     if (action == Shortcut::CloseTab) { CloseTab(active_, view_generations_[active_]); return; }
     if (action == Shortcut::NextTab || action == Shortcut::PreviousTab) {
       const auto position = static_cast<size_t>(std::find(tab_order_.begin(), tab_order_.end(), active_) - tab_order_.begin());
-      const auto next = (position + (action == Shortcut::NextTab ? 1 : tab_order_.size() - 1)) % tab_order_.size();
+      const auto next = starryfish::browser::CycleTab(position, tab_order_.size(), action == Shortcut::PreviousTab);
       SelectTab(tab_order_[next]); return;
     }
     POINT pointer{}; GetCursorPos(&pointer);
@@ -3261,7 +3259,8 @@ class Host {
       AppendMenuW(menu, MF_STRING | (!browser_layout_ ? MF_CHECKED : 0), kLayout1, L"布局1 · 紧凑侧栏");
       AppendMenuW(menu, MF_STRING | (browser_layout_ ? MF_CHECKED : 0), kLayout2, L"布局2 · 经典浏览器");
       AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-      AppendMenuW(menu, MF_STRING, kGetUpdate, L"获取更新");
+      const auto update_label = Utf8ToWide("获取更新（当前 " + starryfish::browser::ProductVersion() + "）");
+      AppendMenuW(menu, MF_STRING, kGetUpdate, update_label.c_str());
       AppendMenuW(menu, MF_STRING, kExit, L"关闭Gbrowser");
       AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
       AppendMenuW(menu, MF_STRING | (cache_enabled_ ? MF_CHECKED : 0), kCacheToggle, L"本地静态资源缓存");
@@ -3698,7 +3697,7 @@ class Host {
         const auto current = static_cast<size_t>(std::find(host->tab_order_.begin(), host->tab_order_.end(), host->active_) - host->tab_order_.begin());
         const auto count = host->tab_order_.size();
         const auto next = wparam == VK_HOME ? size_t{0} : wparam == VK_END ? count - 1 :
-            (current + (wparam == VK_RIGHT ? 1 : count - 1)) % count;
+            starryfish::browser::CycleTab(current, count, wparam == VK_LEFT);
         SendMessageW(window, WM_CHANGEUISTATE, MAKEWPARAM(UIS_CLEAR, UISF_HIDEFOCUS), 0);
         host->SelectTab(host->tab_order_[next], false); SetFocus(window);
       });

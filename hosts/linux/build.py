@@ -20,6 +20,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[1]
+sys.path.insert(0, str(REPO / 'app/portable'))
+import desktop
 CDN = "https://cef-builds.spotifycdn.com/"
 INDEX = CDN + "index.json"
 MAX_ARCHIVE = 3 * 1024**3
@@ -220,6 +222,7 @@ def source_manifest(root=ROOT):
         if path.is_file() and path.suffix != ".pyc":
             result[relative.as_posix()] = digest(path)
     if Path(root) == ROOT:
+        result.update({"desktop/" + name: value for name, value in desktop.shared_inputs().items()})
         result.update({"shared/" + name: value for name, value in
                        source_manifest(ROOT.parent / "common").items()})
     return result
@@ -256,6 +259,7 @@ def verify(build_dir, lock):
     linux_only()
     receipt = json.loads((build_dir / "build-receipt.json").read_text(encoding="utf-8"))
     require(receipt["schema"] == 1 and receipt["platform"] == "linux-x86_64", "Wrong build receipt")
+    require(receipt.get("desktop") == desktop.identity(), "Shared desktop identity changed; rebuild required")
     require(receipt["sources"] == source_manifest(), "Host sources changed; rebuild required")
     require(receipt["cef"] == lock, "CEF lock changed; rebuild required")
     dependency(lock, ROOT / ".deps")
@@ -353,7 +357,7 @@ def main(argv=None):
         dependency(lock, deps)
         atomic_json(build_dir / "build-receipt.json", {
             "schema": 1, "platform": "linux-x86_64", "sources": before,
-            "fingerprint": fingerprint(before), "cef": lock,
+            "fingerprint": fingerprint(before), "cef": lock, "desktop": desktop.identity(),
             "outputs": output_files(build_dir), "runtime_acceptance": "pending"})
         print("PASS build identity recorded; browser runtime has not been tested")
     elif args.command == "verify":

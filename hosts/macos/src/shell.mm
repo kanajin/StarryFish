@@ -14,6 +14,7 @@
 #include "gbf_policy.h"
 #include "icon_tab_model.h"
 #include "game_navigation.h"
+#include "browser_policy.h"
 #include "bookmark_navigation_model.h"
 #include "pane_geometry.h"
 #include "data_cleanup.h"
@@ -102,7 +103,7 @@ enum ProfileItemState : NSInteger { AvailableProfile, CurrentProfile, RetiredPro
 namespace starryfish::mac {
 namespace {
 enum Command { Back=1, Forward, Reload, Address, NewTab, CloseTab, NextTab, PreviousTab,
-  Quit, Profiles, ProxySettings, Theme, Layout, ZoomIn, ZoomOut, ZoomReset, Find, FindNext, FindPrevious, ProxyMenu, DualGame, CopyPrimary, HideLoading, SkillCooldown, CaptureInfo, CaptureStop, CaptureClear, CacheToggle, CacheInfo, CacheClear, HideMoba, HideSecondaryMenu, Downloads, InstallHelpers, TarouHelper, ArcarumHelper, DownloadHelpers, RestoreHelpers, CleanupData, ResumeDataCleanup, CancelDataCleanup };
+  Quit, Profiles, ProxySettings, Theme, Layout, ZoomIn, ZoomOut, ZoomReset, Find, FindNext, FindPrevious, ProxyMenu, DualGame, CopyPrimary, HideLoading, SkillCooldown, CaptureInfo, CaptureStop, CaptureClear, CacheToggle, CacheInfo, CacheClear, HideMoba, HideSecondaryMenu, Downloads, InstallHelpers, TarouHelper, ArcarumHelper, DownloadHelpers, RestoreHelpers, CleanupData, ResumeDataCleanup, CancelDataCleanup, Releases };
 constexpr char kDownloadsUrl[]="chrome://downloads/";
 struct ChromeColors {
   cef_color_t toolbar, rail, field, ink, muted, accent, selected, hover, divider;
@@ -193,6 +194,8 @@ void InstallMenu(bool hide_loading,bool cache_enabled,bool hide_moba,bool hide_m
   };
   NSMenu* app = submenu(@"StarryFish");
   [app addItemWithTitle:@"关于 StarryFish" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+  [app addItem:MenuItem([NSString stringWithFormat:@"查看版本更新（当前 %s）…",
+                         starryfish::browser::ProductVersion().c_str()], Releases)];
   [app addItem:[NSMenuItem separatorItem]];
   [app addItem:MenuItem(@"清理本应用数据…",CleanupData)]; [app addItem:MenuItem(@"继续未完成的清理…",ResumeDataCleanup)]; [app addItem:MenuItem(@"撤销未开始的清理…",CancelDataCleanup)];
   [app addItem:[NSMenuItem separatorItem]]; [app addItem:MenuItem(@"退出 StarryFish", Quit, @"q")];
@@ -975,33 +978,42 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
   void OnButtonStateChanged(CefRefPtr<CefButton> button) override { PaintButton(button); }
   bool OnKeyEvent(CefRefPtr<CefTextfield>, const CefKeyEvent& event) override {
     if (event.type == KEYEVENT_RAWKEYDOWN && event.windows_key_code == 13) {
-      auto url = address_->GetText().ToString();
-      if (url.find("://") == url.npos) url = "https://" + url;
+      const auto url = starryfish::browser::SubmittedAddress(address_->GetText().ToString());
+      if (!url) return true;
       auto tab = Current();
-      if(tab && tab->downloads) {OpenDownloadSource(url);return true;}
-      if (tab && tab->browser && Allowed(url, tab->controller, false)) tab->browser->GetMainFrame()->LoadURL(url);
+      if(tab && tab->downloads) {OpenDownloadSource(*url);return true;}
+      if (tab && tab->browser && Allowed(*url, tab->controller, false)) tab->browser->GetMainFrame()->LoadURL(*url);
       return true;
     }
     return Key(event);
   }
   bool Key(const CefKeyEvent& event) {
     if (event.type != KEYEVENT_RAWKEYDOWN) return false;
+    const bool shift = (event.modifiers & EVENTFLAG_SHIFT_DOWN) != 0;
     if ((event.modifiers & EVENTFLAG_CONTROL_DOWN) && event.windows_key_code == 9) {
-      CommandAction(event.modifiers & EVENTFLAG_SHIFT_DOWN ? PreviousTab : NextTab); return true;
+      CommandAction(shift ? PreviousTab : NextTab); return true;
     }
     if (!(event.modifiers & EVENTFLAG_COMMAND_DOWN)) return false;
-    int command = 0;
-    switch (event.windows_key_code) {
-      case 'J': if(event.modifiers & EVENTFLAG_SHIFT_DOWN) command=Downloads; break;
-      case 'T': command = NewTab; break; case 'W': command = CloseTab; break;
-      case 'L': command = Address; break; case 'R': command = Reload; break;
-      case 'F': command = Find; break; case 'G': command = event.modifiers & EVENTFLAG_SHIFT_DOWN ? FindPrevious : FindNext; break;
-      case '0': command = ZoomReset; break;
-      case 0xDB: command=event.modifiers&EVENTFLAG_SHIFT_DOWN?PreviousTab:Back; break;
-      case 0xDD: command=event.modifiers&EVENTFLAG_SHIFT_DOWN?NextTab:Forward; break;
-      case 0xBB: command=ZoomIn; break; case 0xBD: command=ZoomOut; break;
+    // Cocoa keeps its bracket, download and primary-modifier conventions.
+    const int key = event.windows_key_code;
+    if (key == 'J' && shift) { CommandAction(Downloads); return true; }
+    if (key == 0xdb) { CommandAction(shift ? PreviousTab : Back); return true; }
+    if (key == 0xdd) { CommandAction(shift ? NextTab : Forward); return true; }
+    using starryfish::browser::Shortcut;
+    switch (starryfish::browser::MatchShortcut(key, true, shift, false)) {
+      case Shortcut::NewTab: CommandAction(NewTab); break;
+      case Shortcut::CloseTab: CommandAction(CloseTab); break;
+      case Shortcut::Address: CommandAction(Address); break;
+      case Shortcut::Reload: CommandAction(Reload); break;
+      case Shortcut::Find: CommandAction(Find); break;
+      case Shortcut::FindNext: CommandAction(FindNext); break;
+      case Shortcut::FindPrevious: CommandAction(FindPrevious); break;
+      case Shortcut::ZoomIn: CommandAction(ZoomIn); break;
+      case Shortcut::ZoomOut: CommandAction(ZoomOut); break;
+      case Shortcut::ZoomReset: CommandAction(ZoomReset); break;
+      default: return false;
     }
-    if (command) { CommandAction(command); return true; } return false;
+    return true;
   }
   int HitTab(int x,int y) const {
     if(!tabs_bar_ || !window_) return 0;
@@ -1444,11 +1456,16 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
       case Reload: if (browser) browser->Reload(); break;
       case Address: address_->RequestFocus(); address_->SelectAll(false); break;
       case NewTab: AddTab(options_.home, false); break;
+      case Releases:
+        if (!options_.smoke && Allowed(starryfish::browser::kReleasesUrl, false, false))
+          AddTab(starryfish::browser::kReleasesUrl, false);
+        break;
       case CloseTab: CloseTabId(selected_); break;
       case NextTab: case PreviousTab: {
         std::vector<int> ids; for (auto& [id,t] : tabs_) if(t.button && !t.closing) ids.push_back(id);
         auto found=std::find(ids.begin(), ids.end(), selected_);
-        if (!ids.empty() && found!=ids.end()) Select(ids[(found-ids.begin()+ids.size()+(command==NextTab?1:-1))%ids.size()]);
+        if (found != ids.end())
+          Select(ids[starryfish::browser::CycleTab(static_cast<size_t>(found - ids.begin()), ids.size(), command == PreviousTab)]);
         break;
       }
       case ResumeDataCleanup: case CancelDataCleanup: {
@@ -2448,7 +2465,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     auto frame=found->second.browser->GetMainFrame();const auto url=frame->GetURL().ToString();
     if(!gbrowser::IsGbfPageUrl(url) || gbrowser::IsGbfLoginUrl(url)) return;
     // Original scripts recheck the actual top-level origin when execution runs.
-    frame->ExecuteJavaScript(std::string(kLoadingDisplayScript)+(hide_loading_?"(true);":"(false);"),url,0);
+    frame->ExecuteJavaScript(starryfish::browser::LoadingDisplayScript(hide_loading_),url,0);
     frame->ExecuteJavaScript(std::string(kGameRoleScript)+(found->second.secondary?(hide_secondary_menu_?"(true,true);":"(true,false);"):"(false,false);"),url,0);
   }
   void ToggleLoadingDisplay() {

@@ -1,0 +1,9 @@
+app/src/capture_session.cpp
+app/src/gbf_policy.cpp
+app/src/static_cache_policy.cpp
+app/src/proxy_initialization.cpp
+app/src/proxy_preference_model.cpp
+app/src/component_update.cpp
+app/src/tarou_pane.cpp
+hosts/common/browser_policy.cpp
+hosts/common/shell_model.cpp

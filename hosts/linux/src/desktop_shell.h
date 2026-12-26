@@ -14,6 +14,7 @@ class DesktopShell : public virtual CefBaseRefCounted {
   virtual void TitleChanged(CefRefPtr<CefBrowser> browser, const CefString& title) = 0;
   virtual void AddressChanged(CefRefPtr<CefBrowser> browser, const CefString& url) = 0;
   virtual void NavigationStarted(CefRefPtr<CefBrowser> browser) = 0;
+  virtual void NavigationFinished(CefRefPtr<CefBrowser> browser) = 0;
   virtual void FaviconChanged(CefRefPtr<CefBrowser> browser,
                               const std::vector<CefString>& urls) = 0;
   virtual bool AllowNavigation(CefRefPtr<CefBrowser> browser, const std::string& url) = 0;

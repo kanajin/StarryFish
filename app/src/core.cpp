@@ -316,30 +316,6 @@ int AdjacentTabAfterClose(const std::vector<int>& available, int closed) {
   }
   return after ? after : before;
 }
-Shortcut MatchShortcut(int key, bool control, bool shift, bool alt, bool unsupported_modifier) {
-  if (unsupported_modifier) return Shortcut::None;
-  if (alt) {
-    if (control || shift) return Shortcut::None;
-    if (key == VK_LEFT) return Shortcut::Back;
-    if (key == VK_RIGHT) return Shortcut::Forward;
-    return Shortcut::None;
-  }
-  if (!control && key == VK_F3) return shift ? Shortcut::FindPrevious : Shortcut::FindNext;
-  if (key == VK_F5) return control || shift ? Shortcut::ReloadFresh : Shortcut::Reload;
-  if (!control) return Shortcut::None;
-  if (key == 'G') return shift ? Shortcut::FindPrevious : Shortcut::FindNext;
-  if (key == VK_OEM_PLUS || (key == VK_ADD && !shift)) return Shortcut::ZoomIn;
-  if (key == 'R') return shift ? Shortcut::ReloadFresh : Shortcut::Reload;
-  if (key == VK_TAB) return shift ? Shortcut::PreviousTab : Shortcut::NextTab;
-  if (key == 'T') return shift ? Shortcut::ReopenTab : Shortcut::NewTab;
-  if (key == 'W') return shift ? Shortcut::CloseWindow : Shortcut::CloseTab;
-  if (shift) return Shortcut::None;
-  if (key == 'F') return Shortcut::Find;
-  if (key == VK_OEM_MINUS || key == VK_SUBTRACT) return Shortcut::ZoomOut;
-  if (key == '0' || key == VK_NUMPAD0) return Shortcut::ZoomReset;
-  if (key == 'L') return Shortcut::Address;
-  return Shortcut::None;
-}
 const char* NativePageCommandName(Shortcut action) {
   switch (action) {
     case Shortcut::Find: return "IDC_FIND";

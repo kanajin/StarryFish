@@ -4,7 +4,12 @@
 
 本次由 Windows 准备 linux 分支、构建入口及公开接续；后续在 CachyOS 本机继续。根基线为 3190a37（v0.1.12 加公开手册），现役行为依据 docs/UI_REQUIREMENTS.md、docs/INSTALLATION_REQUIREMENTS.md、docs/PROFILE_TRANSFER.md、docs/NETWORK_CAPTURE.md。平台差异记录在本文件，不复制一份 Windows 需求。
 
-## 当前状态
+## 三端集成后的源码变更
+
+- 里程碑 2 改用 [共享 C++17 目标](../common/README.md)。三端共用地址提交、标签循环、游戏会话历史和加载画面脚本。Linux 在“功能”子菜单提供加载画面开关，用私有 XDG 文件单独保存，读取失败保留原文件。版本菜单只打开固定的项目发布页。
+- 集成代码已完成共享库和构建工具的离线检查。以下历史桌面证据只覆盖原 linux 分支。须在 CachyOS 重新构建并验证原生窗口、快捷键、普通页与 GBF 导航、开关切换及重启恢复。双窗、完整消息桥、登录弹窗和后续里程碑仍待完成。
+
+## 原 Linux 分支的验收基线
 
 | 交付项 | 代码 | 检查证据 | Linux / 用户实测 |
 |---|---|---|---|

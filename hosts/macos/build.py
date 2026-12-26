@@ -23,7 +23,9 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'app/tools'))
 from fetch_dependencies import LOCK
 from component_package import inspect_bytes
-from user_script_package import ASSET_HASHES, assemble
+from user_script_package import ASSET_HASHES, PAGE_SCRIPTS, assemble
+sys.path.insert(0, str(ROOT / 'app/portable'))
+import desktop
 SOURCE_URL = 'https://codeload.github.com/zero-peak/ZeroOmega/zip/c367db220e2a3af1c65e5afffa4cf42c949f2908'
 SOURCE_SHA = 'f49f1e64f20aeec59056accb774a0b61afd6bdcae7760e47472be78ae748f553'
 DEPENDENCIES = json.loads((HOST / 'dependencies.json').read_text())
@@ -157,7 +159,7 @@ def prepare(download=False):
 def plist(bundle, executable, identifier, helper=False):
     info = {'CFBundleExecutable': executable, 'CFBundleIdentifier': identifier,
             'CFBundleName': executable, 'CFBundlePackageType': 'APPL',
-            'CFBundleVersion': '1', 'CFBundleShortVersionString': '0.0.1',
+            'CFBundleVersion': '1', 'CFBundleShortVersionString': desktop.version(),
             'LSMinimumSystemVersion': CEF['minimum_macos'], 'NSHighResolutionCapable': True}
     if helper:
         info['LSUIElement'] = True
@@ -184,8 +186,8 @@ def inventory(directory=APP):
 
 def verify_bundle():
     receipt = json.loads((BUILD / 'build-receipt.json').read_text())
-    for name, digest in receipt['source_inputs'].items():
-        checked(ROOT / name, digest)
+    if receipt.get('desktop') != desktop.identity() or receipt['source_inputs'] != source_inputs():
+        raise ValueError('source inputs changed; rebuild before testing')
     if inventory() != receipt['bundle']:
         raise ValueError('bundle bytes changed; rebuild before testing')
     for name, key in (('StarryFish', 'candidate_bundle'), ('StarryFishShellSmoke', 'smoke_bundle')):
@@ -195,7 +197,7 @@ def verify_bundle():
 
 
 USER_SCRIPT_ASSETS = ROOT / 'app/src/bundled_assets'
-USER_SCRIPT_ADAPTERS = ROOT / 'hosts/webview2/src/scripts'
+USER_SCRIPT_ADAPTERS = ROOT / 'app/src/scripts'
 
 
 def user_script_members():
@@ -211,7 +213,7 @@ def user_script_members():
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024*1024:
             raise ValueError('regular bounded script adapter required')
         adapters[path.name] = path.read_bytes()
-    return assemble(raw, adapters)
+    return assemble(raw, adapters, static_registration=True)
 
 
 def package_bundle(executable, helper_executable, identifier, extension):
@@ -269,21 +271,12 @@ def package_bundle(executable, helper_executable, identifier, extension):
 
 
 EMBEDDED_SOURCES = {
-    'kProxyScript': ROOT / 'app/src/proxy_initialization.js',
-    'kProxyBridge': ROOT / 'hosts/webview2/src/proxy_bridge.js',
-    'kProxyProfilesScript': ROOT / 'hosts/webview2/src/proxy_profiles.js',
-    'kProxyMenuScript': ROOT / 'hosts/webview2/src/proxy_menu.js',
+    **{name: ROOT / 'app/src' / filename for name, filename in PAGE_SCRIPTS.items()},
     'kInitialProxyOptions': ROOT / 'app/src/proxy_presets.config',
-    'kLoadingDisplayScript': ROOT / 'hosts/webview2/src/loading_display.js',
-    'kGameRoleScript': ROOT / 'hosts/webview2/src/game_role.js',
-    'kGameUiScript': ROOT / 'hosts/webview2/src/game_ui.js',
-    'kTargetScript': ROOT / 'hosts/webview2/src/target_binding.js',
     'kHelperWindowBindingScript': ROOT / 'app/src/helper_window_binding.js',
     'kHelperReadyScript': HOST / 'src/helper_ready.js',
     'kArcarumWindowScript': HOST / 'src/arcarum_window.js',
-    'kArcarumBindingScript': ROOT / 'hosts/webview2/src/arcarum_binding.js',
     'kTarouDebuggerBindingScript': ROOT / 'app/src/tarou_debugger_binding.js',
-    'kLoginChannelVisibleScript': ROOT / 'app/src/login_channel_visible.js',
 }
 
 
@@ -309,7 +302,37 @@ def generate_scripts():
     (generated / 'bundled_extensions.h').write_text(header + '}\n', encoding='utf-8')
 
 
+def source_inputs():
+    # Enumerate the three source directories explicitly. Never descend into
+    # downloaded SDKs, build output, signing state or runtime fixtures.
+    sources = [p for p in HOST.iterdir() if p.suffix in ('.py', '.json', '.txt') and not p.name.startswith('.')]
+    for directory in ('src', 'checks', 'resources'):
+        sources.extend(p for p in (HOST / directory).rglob('*') if p.is_file()
+                       and not any(part.startswith('.') or part == '__pycache__' for part in p.relative_to(HOST).parts)
+                       and p.suffix != '.pyc')
+    sources.extend(desktop.shared_files())
+    sources.extend([APP_ICON, ROOT / 'app/src/profile_name.cpp', ROOT / 'tools/fetch_dependencies.py',
+                    ROOT / 'assets/starryfish.png', ROOT / 'app/tools/component_package.py',
+                    ROOT / 'app/tools/bookmark_config.py'])
+    for name in ('backup', 'backup_data', 'backup_capture', 'backup_restore', 'backup_rekey', 'backup_preview'):
+        sources.append(ROOT / 'app/src' / (name + '.cpp'))
+    sources.extend(EMBEDDED_SOURCES.values())
+    sources.extend(USER_SCRIPT_ADAPTERS.iterdir())
+    sources.extend(USER_SCRIPT_ASSETS / name for name in ASSET_HASHES)
+    sources.extend([ROOT / 'LICENSE', ROOT / 'licenses/ZeroOmega-third-party.txt',
+                    ROOT / 'app/tools/user_script_package.py', ROOT / 'licenses/gbf-bookmark-MIT.txt',
+                    ROOT / 'licenses/BLHXFY-MIT.txt', ROOT / 'licenses/LevelDB-BSD.txt', ROOT / 'licenses/Snappy-BSD.txt', ROOT / 'THIRD_PARTY_NOTICES.md'])
+    result = {}
+    for path in sorted(set(sources)):
+        if path.is_symlink() or not path.is_file():
+            raise ValueError('Missing or linked macOS build input')
+        result[path.relative_to(ROOT).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return result
+
+
 def build():
+    before = source_inputs()
+    shared = desktop.identity()
     extension = prepare()
     generate_scripts()
     subprocess.run(['cmake', '-S', str(HOST), '-B', str(BUILD / 'native'), '-G', 'Ninja',
@@ -321,34 +344,8 @@ def build():
     package_bundle('StarryFishP0', 'StarryFishP0Helper', 'org.starryfish.p0', extension)
     candidate = package_bundle('StarryFish', 'StarryFishHelper', 'org.starryfish.browser', extension)
     smoke = package_bundle('StarryFishShellSmoke', 'StarryFishHelper', 'org.starryfish.shell-smoke', extension)
-    sources = [p for p in HOST.rglob('*') if p.is_file() and
-               not any(part.startswith('.') or part == '__pycache__' for part in p.relative_to(HOST).parts)
-               and p.suffix in ('.cpp', '.mm', '.swift', '.h', '.js', '.py', '.json', '.txt')]
-    sources.extend([APP_ICON, ROOT / 'app/src/profile_name.cpp'])
-    for name in ('backup', 'backup_data', 'backup_capture', 'backup_restore', 'backup_rekey', 'backup_preview', 'capture_session', 'proxy_initialization', 'proxy_preference_model', 'component_update', 'tarou_pane', 'gbf_policy', 'static_cache_policy'):
-        sources.extend(ROOT / 'app/src' / (name + suffix) for suffix in ('.cpp', '.h'))
-    sources.extend([ROOT / 'app/portable/CMakeLists.txt', ROOT / 'tools/fetch_dependencies.py', ROOT / 'assets/starryfish.png',
-                    ROOT / 'app/src/gbf_policy_rules.h',
-                    ROOT / 'app/src/capture_redaction.h', ROOT / 'app/src/capture_json_model.h', ROOT / 'app/checks/capture_contract.h',
-                    ROOT / 'app/checks/capture_redaction_contract.h',
-                    ROOT / 'app/src/capture_protocol.h',
-                    ROOT / 'app/src/capture_frame_model.h',
-                    ROOT / 'app/checks/capture_frame_contract.h',
-                    ROOT / 'app/src/icon_tab_model.h',
-                    ROOT / 'app/src/skill_overlay_geometry.h', ROOT / 'app/checks/skill_overlay_contract.h',
-                    ROOT / 'app/src/game_navigation.h', ROOT / 'app/src/bookmark_navigation_model.h', ROOT / 'app/checks/bookmark_contract.h', ROOT / 'app/src/pane_geometry.h', ROOT / 'app/checks/pane_geometry_contract.h', ROOT / 'app/src/proxy_profile_model.h', ROOT / 'app/checks/proxy_contract.h',
-                    ROOT / 'app/src/skill_cooldown_model.h', ROOT / 'app/checks/skill_cooldown_contract.h',
-                    ROOT / 'app/checks/static_cache_contract.h',
-                    ROOT / 'app/src/cache_record_model.h', ROOT / 'app/checks/cache_record_contract.h',
-                    ROOT / 'app/tools/component_package.py', ROOT / 'app/tools/bookmark_config.py'])
-    sources.extend(EMBEDDED_SOURCES.values())
-    sources.extend((ROOT / 'app/src').glob('*.h'))
-    sources.extend((ROOT / 'app/checks').rglob('*.h'))
-    sources.extend(USER_SCRIPT_ADAPTERS.iterdir())
-    sources.extend(USER_SCRIPT_ASSETS / name for name in ASSET_HASHES)
-    sources.extend([ROOT / 'LICENSE', ROOT / 'licenses/ZeroOmega-third-party.txt',
-                    ROOT / 'app/tools/user_script_package.py', ROOT / 'licenses/gbf-bookmark-MIT.txt',
-                    ROOT / 'licenses/BLHXFY-MIT.txt', ROOT / 'licenses/LevelDB-BSD.txt', ROOT / 'licenses/Snappy-BSD.txt', ROOT / 'THIRD_PARTY_NOTICES.md'])
+    if before != source_inputs() or shared != desktop.identity():
+        raise ValueError('Source changed during build; no valid receipt')
     receipt = {'schema':1, 'kind':'DEVELOPMENT_P0_NOT_RELEASE', 'cef':CEF,
                'closed_storage_dependencies': {name: DEPENDENCIES[name] for name in ('leveldb', 'snappy')},
                'development_signing': {'kind': 'AD_HOC', 'keychain_import': False,
@@ -356,8 +353,7 @@ def build():
                                        'public_distribution': False},
                'zeroomega_sha256':LOCK['zeroomega'][1],
                'candidate_bundle':inventory(candidate), 'smoke_bundle':inventory(smoke),
-               'source_inputs':{p.relative_to(ROOT).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
-                                for p in sorted(sources)}, 'bundle':inventory()}
+               'desktop':shared, 'source_inputs':before, 'bundle':inventory()}
     (BUILD / 'build-receipt.json').write_text(json.dumps(receipt, sort_keys=True, indent=2) + '\n')
     print('Built development probe:', APP)
     print('Built incomplete development candidate:', candidate)
@@ -366,9 +362,12 @@ def build():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=('fetch', 'build', 'prepare'))
+    parser.add_argument('action', choices=('fetch', 'build', 'prepare', 'verify'))
     args = parser.parse_args()
     if args.action == 'build':
         build()
+    elif args.action == 'verify':
+        verify_bundle()
+        print('PASS macOS source and bundle identity only')
     else:
         prepare(args.action == 'fetch')

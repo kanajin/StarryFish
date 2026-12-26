@@ -7,7 +7,7 @@ template<class Char> bool CopyableGameRoute(std::basic_string_view<Char> url) {
   const auto starts=[url](std::string_view prefix) {
     return url.size()>=prefix.size() && std::equal(prefix.begin(),prefix.end(),url.begin());
   };
-  return url.size()<=8192 && std::none_of(url.begin(),url.end(),[](Char ch){return ch=='\r'||ch=='\n'||ch=='\t';}) &&
+  return url.size()<=8192 && std::none_of(url.begin(),url.end(),[](Char ch){return ch==0||ch=='\r'||ch=='\n'||ch=='\t';}) &&
     (starts("https://game.granbluefantasy.jp/#") || starts("https://gbf.game.mbga.jp/#"));
 }
 enum class GameCopy { None, Navigate, Reload };

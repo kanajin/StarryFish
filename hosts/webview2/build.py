@@ -2,7 +2,6 @@
 import argparse
 from datetime import datetime, timezone
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -26,6 +25,9 @@ sys.path.insert(0, str(APP / 'tools'))
 import component_package as package
 import component_stage as observation
 import payload_directory as publication
+from user_script_package import ASSET_HASHES, PAGE_SCRIPTS, assemble
+sys.path.insert(0, str(APP / 'portable'))
+import desktop
 
 
 def vs_root():
@@ -33,13 +35,6 @@ def vs_root():
     path = subprocess.check_output([str(finder), '-latest', '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', '-property', 'installationPath'], text=True).strip()
     if not path: raise ValueError('Existing VS2022 C++ x64 tools required')
     return Path(path)
-
-
-def module(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    value = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(value)
-    return value
 
 
 def sha(path):
@@ -63,8 +58,9 @@ def source_inputs():
         values['sdk/' + name] = expected
     for path in [APP / 'CMakeLists.txt', *sorted((APP / 'src').rglob('*')), *sorted((ROOT.parents[1] / 'assets').glob('*')), *sorted((ROOT.parents[1] / 'licenses').glob('*')), ROOT.parents[1] / 'VERSION', ROOT.parents[1] / 'LICENSE', ROOT.parents[1] / 'THIRD_PARTY_NOTICES.md']:
         if path.is_file(): values['project/' + path.relative_to(ROOT.parents[1]).as_posix()] = sha(path)
-    values['shared-proxy-script'] = sha(APP / 'src/proxy_initialization.js')
-    for name in ('gbf-bookmark-0.2.8.user.js', 'gbf-translation-2.9.5.user.js', 'GBF-Bookmark-Config.json'):
+    for path in desktop.shared_files():
+        values['project/' + path.relative_to(ROOT.parents[1]).as_posix()] = sha(path)
+    for name in ASSET_HASHES:
         values['shared-script/' + name] = sha(APP / 'src/bundled_assets' / name)
     return values
 
@@ -79,6 +75,9 @@ def fingerprint_inputs():
 def verify():
     record = json.loads((BUILD / 'build-receipt.json').read_text())
     package.require(sha(BUILD / 'native/Release/ProfileTransferRuntimeChecks.exe') == record['profile_transfer_checks_sha256'], 'migration runtime check identity changed')
+    package.require(record.get('desktop') == desktop.identity(), 'shared desktop sources changed; rebuild required')
+    package.require(sha(BUILD / 'native/Release/SharedPolicyChecks.exe') == record['shared_checks_sha256'],
+                    'shared check identity changed')
     package.require(record['inputs'] == fingerprint_inputs(), 'native candidate inputs changed; rebuild required')
     package.require(sha(BUILD / 'native/Release/StarryFish.exe') == record['executable_sha256'],
                     'native executable identity changed')
@@ -144,6 +143,7 @@ def package_candidate():
 
 def test():
     verify()
+    subprocess.run([str(BUILD / 'native/Release/SharedPolicyChecks.exe')], check=True)
     subprocess.run([sys.executable, '-B', str(ROOT / 'checks/capture_mcp.py'),
                     str(BUILD / 'native/Release/StarryFish.exe')], check=True)
     node = shutil.which('node')
@@ -205,7 +205,7 @@ def compile_setup(fingerprint, output):
         observation._read_regular(path, size, digest, size)
         definitions.append('new Member(' + json.dumps(name) + ',' + str(size) + ',' + json.dumps(digest) + ')')
     text = 'namespace Gbrowser.Setup { internal sealed class Member { internal readonly string Name, Hash; internal readonly int Bytes; internal Member(string name,int bytes,string hash) { Name=name; Bytes=bytes; Hash=hash; } }\n'
-    text += 'internal static class SetupInputs { internal const string Version=' + json.dumps((ROOT.parents[1] / 'VERSION').read_text().strip()) + '; internal const string HostFingerprint=' + json.dumps(fingerprint) + ';\n'
+    text += 'internal static class SetupInputs { internal const string Version=' + json.dumps(desktop.version()) + '; internal const string HostFingerprint=' + json.dumps(fingerprint) + ';\n'
     text += 'internal const string ZeroTree="68cc0ca912f033f7841633d5dcf50c29687c6f6e76617c05cbeddb49f530caa5";\n'
     text += 'internal static readonly Member[] Files={' + ','.join(definitions) + '}; } }\n'
     generated = BUILD / 'generated/SetupInputs.cs'
@@ -326,28 +326,12 @@ def prepare_components():
 
 def prepare_user_scripts(output):
     """Fixed product extension; reuse reviewed script bytes, never a remote loader."""
-    asset_hashes = {
-        'gbf-bookmark-0.2.8.user.js': 'd4ffe05127f6c16542f6a762b3223fa94543582bc8c75732b1b1e876133a4bf7',
-        'gbf-translation-2.9.5.user.js': '28f54d61fe176238df1d6eec61344287937e9b2b62a4e5a6f794cc0bf95bc985',
-        'GBF-Bookmark-Config.json': 'a3ccc704034302836636561e4008c639065819e700ceb64e0976cdaffcd1bc0f',
-    }
     raw = {}
-    for name, digest in asset_hashes.items():
+    for name, digest in ASSET_HASHES.items():
         path = APP / 'src/bundled_assets' / name
         raw[name] = observation._read_regular(path, 1024*1024, digest, path.stat().st_size, capture=True)
-    configuration = module('bookmark_source', APP / 'tools/bookmark_config.py')
-    initial = configuration.strict_json(raw['GBF-Bookmark-Config.json'])
-    configuration.validate_config(initial)
-    members = {path.name: path.read_bytes() for path in sorted((ROOT / 'src/scripts').iterdir()) if path.is_file()}
-    seed = members['bookmark_seed.js'].decode('utf-8')
-    members['bookmark_seed.js'] = (seed + '(' + json.dumps(initial, ensure_ascii=True, separators=(',', ':')) + ');\n').encode('utf-8')
-    members['gbf-bookmark.js'] = raw['gbf-bookmark-0.2.8.user.js']
-    members['gbf-translation.js'] = raw['gbf-translation-2.9.5.user.js']
-    manifest = json.loads(members['manifest.json'])
-    groups = json.loads(members['script_groups.json'])
-    references = [manifest['background']['service_worker'], 'request_policy.js', 'script_settings.js', 'status.js',
-                  *[name for feature in groups.values() for group in feature for name in group['js']]]
-    package.require(all(name in members for name in references), 'script manifest references an absent file')
+    adapters = {path.name: path.read_bytes() for path in sorted((APP / 'src/scripts').iterdir()) if path.is_file()}
+    members = assemble(raw, adapters)
     files = {name: (len(value), hashlib.sha256(value).hexdigest()) for name, value in members.items()}
     tree = hashlib.sha256(json.dumps(sorted((name, identity[1]) for name, identity in files.items()),
         ensure_ascii=True, separators=(',', ':')).encode('ascii')).hexdigest()
@@ -377,13 +361,9 @@ def prepare_user_scripts(output):
 
 
 def generate_scripts():
-    scripts = {'kProxyScript': APP / 'src/proxy_initialization.js', 'kProxyBridge': ROOT / 'src/proxy_bridge.js',
-               'kProxyProfilesScript': ROOT / 'src/proxy_profiles.js', 'kProxyMenuScript': ROOT / 'src/proxy_menu.js',
-               'kTargetScript': ROOT / 'src/target_binding.js', 'kGameUiScript': ROOT / 'src/game_ui.js',
-               'kArcarumBindingScript': ROOT / 'src/arcarum_binding.js', 'kPanePointerScript': ROOT / 'src/pane_pointer.js',
-               'kGameRoleScript': ROOT / 'src/game_role.js',
-               'kCharacterShortcutScript': ROOT / 'src/character_shortcuts.js',
-               'kLoadingDisplayScript': ROOT / 'src/loading_display.js'}
+    scripts = {name: APP / 'src' / filename for name, filename in PAGE_SCRIPTS.items()}
+    scripts.update({'kPanePointerScript': ROOT / 'src/pane_pointer.js',
+                    'kCharacterShortcutScript': ROOT / 'src/character_shortcuts.js'})
     header = '#pragma once\n'
     for name, path in scripts.items():
         text = path.read_text(encoding='utf-8')
@@ -395,13 +375,12 @@ def generate_scripts():
 
 
 def build():
+    shared = desktop.identity()
     BUILD.mkdir(exist_ok=True)
     payload = prepare_components()
     generate_scripts()
-    version = (ROOT.parents[1] / 'VERSION').read_text().strip()
+    version = desktop.version()
     fields = version.split('.')
-    if len(fields) != 3 or not all(v.isdigit() and int(v) <= 65535 for v in fields):
-        raise ValueError('Invalid product version')
     resource = (ROOT / 'src/version.rc.in').read_text().replace('@VERSION_COMMAS@', ','.join(fields + ['0'])).replace('@VERSION@', version)
     (BUILD / 'generated/version.rc').write_text(resource,encoding='utf-8')
     generated = BUILD / 'native/generated'
@@ -427,11 +406,12 @@ def build():
             subprocess.run(command, env=environment, stdout=output, stderr=subprocess.STDOUT, check=True)
         setup_inputs = compile_setup(fingerprint, output)
     after = fingerprint_inputs()
-    if after != before:
+    if after != before or shared != desktop.identity():
         raise ValueError('host source/dependency changed during build')
     package.require(setup_inventory() == setup_inputs, 'setup payload changed while compiling installer')
     executable = BUILD / 'native/Release/StarryFish.exe'
     record = {'status': 'COMPILED_NOT_RUNTIME_ACCEPTANCE', 'input_fingerprint': fingerprint,
+              'desktop': shared, 'shared_checks_sha256': sha(BUILD / 'native/Release/SharedPolicyChecks.exe'),
               'inputs': before, 'executable_sha256': sha(executable), 'cef_migration': 'NOT_PERFORMED',
               'profile_transfer_checks_sha256': sha(BUILD / 'native/Release/ProfileTransferRuntimeChecks.exe'),
               'source_checks_sha256': sha(BUILD / 'native/Release/NativeSourceChecks.exe'),

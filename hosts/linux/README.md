@@ -4,13 +4,14 @@
 
 **当前是移植基线，不是日用版本。** 已在 CachyOS 完成首次 Linux 编译、原生隔离检查和文件身份核验，并运行了全新 XDG 目录中的空白页、GPU 与沙箱诊断。资料锁和正常退出已观察，Chromium 报告 namespace/seccomp 沙箱及硬件加速；中文输入和页面缩放已有用户确认，KDE 系统缩放切换仍待验证。已继续实现双布局蓝色外壳、主题记忆、固定首标签与普通标签、地址导航和基础菜单，并用合成网页检查生命周期。双窗、完整消息桥、代理、助手、网页适配、游戏快捷键、MCP、资料迁移和安装仍未交付。完整范围与证据边界见 [移植计划](PORTING_PLAN.md)。
 
+**三端集成分支** 已接入[共享核心](../common/README.md)。下方已有的桌面观察属于较早的 Linux 基线。验证集成代码时，请使用含三端改动的同一个提交，在 `hosts/linux` 运行 doctor 和后续命令。旧的独立 linux 分支不含本次集成。
+
 ## 在 CachyOS 接续
 
-首次获取源码：
+从当前检出的仓库根目录执行以下命令。
 
 ```sh
-git clone --branch linux --single-branch https://github.com/kanajin/StarryFish.git
-cd StarryFish/hosts/linux
+cd hosts/linux
 python -B build.py doctor
 python -B build.py test --portable
 ```

@@ -12,6 +12,8 @@ Windows 源码版提供模型后台控制。在「菜单 → 功能」中启用�
 
 # StarryFish
 
+开发 Windows、Linux 和 macOS 共同功能时，请从[三端共享开发与验证](hosts/common/README.md)开始。三个宿主共用版本和核心代码，各平台的可用功能与发布状态见下方说明。
+
 **macOS 预览版（Apple Silicon）** 的下载、验证范围和构建方法见 [macOS 预览说明](hosts/macos/PREVIEW.md)。
 
 Fork 后的开发入口：[再开发交接](handover/README.md)。
@@ -92,10 +94,10 @@ cd sdk/webview-hotkeys
 python -B build.py build
 python -B build.py test
 cd ../..
-python -B tools/package_release.py 0.1.12
+python -B tools/package_release.py (Get-Content VERSION -Raw).Trim()
 ```
 
-目前没有可用的 Linux 版本。未完成的本地移植实验不包含在公开源码中。
+Linux 移植源码位于 [hosts/linux](hosts/linux/README.md)，目前仍需在 CachyOS 上完成原生验收，尚无正式安装包。
 
 依赖从官方固定 URL 获取并验证 SHA256。太郎/肉鸽固定快照仅用于构建检查；终端用户首装可解析上游最新版本，或选择两个本地 ZIP。包输出在 `dist/`。推送 `main` 会构建并保留检查产物，推送 `v*` 标签会额外发布 GitHub Release；工作流不会访问或上传本地用户资料。发布新版本前需同时更新 `VERSION` 与 `RELEASE_NOTES.md`，标签版本必须与 `VERSION` 一致。
 

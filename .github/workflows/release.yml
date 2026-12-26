@@ -10,7 +10,10 @@ permissions:
   contents: read
 
 jobs:
+  desktop:
+    uses: ./.github/workflows/desktop.yml
   build:
+    needs: desktop
     runs-on: windows-2022
     timeout-minutes: 30
     permissions:

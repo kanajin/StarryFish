@@ -3,7 +3,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const OmegaPac=require('../.deps/zeroomega/js/omega_pac.min.js');
 const read=file=>fs.readFileSync(path.join(__dirname,file),'utf8');
-const helperSource=read('../src/proxy_profiles.js'),menuSource=read('../src/proxy_menu.js');
+const helperSource=read('../../../app/src/proxy_profiles.js'),menuSource=read('../../../app/src/proxy_menu.js');
 const actionSource=read('../../../app/src/proxy_initialization.js');
 const url='chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/options.html';
 const clone=x=>JSON.parse(JSON.stringify(x));

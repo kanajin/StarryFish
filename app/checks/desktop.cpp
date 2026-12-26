@@ -1,0 +1,111 @@
+#include "shell_model.h"
+#include "browser_policy.h"
+#include "game_navigation.h"
+#include "gbf_policy.h"
+#include "bookmark_contract.h"
+#include "helper_target_contract.h"
+#include "login_resume_contract.h"
+#include "pane_geometry_contract.h"
+#include "proxy_contract.h"
+#include "skill_overlay_contract.h"
+#include "skill_cooldown_model.h"
+#include <iostream>
+#include <stdexcept>
+
+namespace { void Check(bool ok) { if (!ok) throw std::runtime_error("Shell model check failed"); } }
+int main() {
+  using namespace starryfish::shell;
+  try {
+    using namespace starryfish::browser;
+    gbrowser::checks::BookmarkContract();
+    gbrowser::checks::HelperTargetContract();
+    gbrowser::checks::LoginResumeContract();
+    gbrowser::checks::PaneGeometryContract();
+    gbrowser::checks::ProxyContract();
+    gbrowser::checks::SkillOverlayContract();
+    const gbrowser::icon_tabs::Layout full(300, 32, 8), overlap(60, 32, 8);
+    Check(full.Item(1).x == 36 && full.Item(0).width == 32);
+    Check(overlap.Item(7).x + overlap.Item(7).width == 60);
+    Check(overlap.Hit(31, 15) == 7);  // Right tab wins, even over selected tab.
+    Check(overlap.Hit(60, 15) == -1);
+    Check(gbrowser::icon_tabs::Layout(0, 0, 8).Hit(0, 0) == -1);
+    for (size_t n = 1; n <= gbrowser::icon_tabs::kMaximum; ++n) {
+      Check(CycleTab(0, n, true) == n - 1 && CycleTab(n - 1, n, false) == 0);
+      for (size_t i = 0; i < n; ++i) Check(CycleTab(CycleTab(i, n, false), n, true) == i);
+      Check(NeighborAfterClose(n, n) == n - 1 && NeighborAfterClose(0, n) == 0);
+    }
+    for (const auto& binding : kWindowBindings) {
+      Check(MatchShortcut(binding.key, binding.primary, binding.shift, binding.alt) == binding.action);
+      Check(MatchShortcut(binding.key, binding.primary, binding.shift, binding.alt, true) == Shortcut::None);
+    }
+    Check(MatchShortcut('R', true, true, false) == Shortcut::ReloadFresh);
+    Check(MatchShortcut(0xbb, true, true, false) == Shortcut::ZoomIn);
+    Check(MatchShortcut('W', true, false, true) == Shortcut::None);
+    Check(SubmittedAddress(" localhost:8080/test ") == "https://localhost:8080/test");
+    Check(!ProductVersion().empty());
+    for (bool hide : {false, true}) {
+      const auto bytes = EncodeHiddenLoading(hide);
+      Check(DecodeHiddenLoading(bytes) == hide);
+      Check(!DecodeHiddenLoading(bytes + "x"));
+      const auto script = LoadingDisplayScript(hide);
+      Check(script.find("window !== window.top") != std::string::npos);
+      Check(script.find("location.origin !== 'https://game.granbluefantasy.jp'") != std::string::npos);
+      Check(script.substr(script.size() - (hide ? 7 : 8)) == (hide ? "(true);" : "(false);"));
+    }
+    Check(DecodeHiddenLoading("STARRYFISH-LOADING-1\nhidden\n") == true);
+    Check(!DecodeHiddenLoading("") && !DecodeHiddenLoading("hidden\n"));
+    const auto bootstrap = LoadingDisplayScript(std::nullopt);
+    Check(bootstrap.substr(bootstrap.size() - 3) == "();");
+    Check(SubmittedAddress("about:blank") == "about:blank");
+    Check(SubmittedAddress("[::1]:4999") == "https://[::1]:4999");
+    Check(SubmittedAddress(gbrowser::GbfHomeUrl()) == gbrowser::GbfHomeUrl());
+    Check(SubmittedAddress(kReleasesUrl) == kReleasesUrl);
+    for (const auto* bad : {"", " ", "javascript:alert(1)", "data:text/plain,x", "file:///tmp",
+                            "https://localhost:abc", "https://[::1]:65536", "localhost:",
+                            "https://a:b@host", "https://GBROWSER.invalid/", "chrome://settings", "x\\y"})
+      Check(!SubmittedAddress(bad));
+    Check(!SubmittedAddress(std::string(kMaxAddressBytes, 'x')));
+    Check(gbrowser::CopyableGameRoute<char>(gbrowser::GbfHomeUrl()));
+    Check(!gbrowser::CopyableGameRoute<char>(gbrowser::GbfHomeUrl() + '\0'));
+    Check(!gbrowser::CopyableGameRoute<wchar_t>(L"https://game.granbluefantasy.jp.evil.invalid/#top"));
+    Check(gbrowser::PlanGameCopy<char>("https://gbf.game.mbga.jp/#top", gbrowser::GbfHomeUrl()) ==
+          gbrowser::GameCopy::Navigate);
+    Check(gbrowser::PlanGameCopy<wchar_t>(L"https://gbf.game.mbga.jp/#top", L"https://gbf.game.mbga.jp/#top") ==
+          gbrowser::GameCopy::Reload);
+    gbrowser::cooldown::State cd;
+    gbrowser::cooldown::Snapshot snapshot;
+    Check(cd.Apply(cd.epoch(), 3, snapshot) && !cd.Apply(cd.epoch(), 2, snapshot));
+    cd.Reset();
+    Check(!cd.Apply(0, 4, snapshot));
+    for (int width : {640, 800, 1280}) {
+      for (bool two_rows : {false, true}) {
+        const auto layout = Layout(width, 820, two_rows, 8);
+        Check(layout.content.y == (two_rows ? 86 : 44));
+        Check(layout.content.width == width - (two_rows ? 12 : 54));
+        Check(layout.address.x + layout.address.width <= width);
+        Check(layout.tabs.x + layout.tabs.width < layout.close.x);
+      }
+    }
+    DocumentEpoch view(1, 7), other_profile(2, 7), other_view(1, 8);
+    auto first = view.Navigate("frame-a", "https://game.granbluefantasy.jp");
+    auto current = view.Navigate("frame-a", "https://game.granbluefantasy.jp");
+    other_profile.Navigate("frame-a", "https://game.granbluefantasy.jp");
+    other_profile.Navigate("frame-a", "https://game.granbluefantasy.jp");
+    other_view.Navigate("frame-a", "https://game.granbluefantasy.jp");
+    other_view.Navigate("frame-a", "https://game.granbluefantasy.jp");
+    Check(!view.Current(first) && view.Current(current));
+    Check(view.AllowsGameMessage(current, true, "https://game.granbluefantasy.jp"));
+    Check(!view.AllowsGameMessage(current, false, "https://game.granbluefantasy.jp"));
+    Check(!view.AllowsGameMessage(current, true, "https://game.granbluefantasy.jp.evil.test"));
+    Check(!other_profile.Current(current) && !other_view.Current(current));
+    auto untrusted = view.Navigate("frame-b", "https://example.invalid");
+    Check(!view.AllowsGameMessage(untrusted, true, "https://game.granbluefantasy.jp"));
+    view.Invalidate(); Check(!view.Current(untrusted));
+    DocumentEpoch unbound_profile(0, 1), unbound_view(1, 0);
+    Check(!unbound_profile.Current(unbound_profile.Navigate("frame-a", "https://game.granbluefantasy.jp")));
+    Check(!unbound_view.Current(unbound_view.Navigate("frame-a", "https://game.granbluefantasy.jp")));
+    Check(!view.Current(view.Navigate("", "https://game.granbluefantasy.jp")));
+    std::cout << "PASS StarryFish " << ProductVersion() << " shared policy, shell and document boundaries\n";
+    return 0;
+  } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+}

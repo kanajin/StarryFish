@@ -10,6 +10,6 @@ StarryFish 是面向《碧蓝幻想》的 Windows 浏览器，将游戏、太郎
 
 稳定行为仍在 [界面需求](../docs/UI_REQUIREMENTS.md)、[安装与卸载需求](../docs/INSTALLATION_REQUIREMENTS.md)、[资料迁移说明](../docs/PROFILE_TRANSFER.md) 中维护。这里记录接手时需要知道的状态和定位，不另立一套功能要求。
 
-公开版本身份由 [VERSION](../VERSION) 和 [发布说明](../RELEASE_NOTES.md) 对照确认。Windows 是当前完整产品。Linux 仅有未纳入公开源码的本地实验骨架，没有真实 Linux 构建或运行通过记录，不能据此承诺 Linux 支持。Chrome/Iron 快捷键方案已停止，公开仓库提供的是 [WebView SDK 预览](../sdk/webview-hotkeys/README.md)。
+公开版本身份由 [VERSION](../VERSION) 和 [发布说明](../RELEASE_NOTES.md) 对照确认。Windows 是当前完整产品。macOS 有 Apple Silicon 预览版，Linux 处于 CachyOS 移植阶段。跨平台改动从[共享开发与验证](../hosts/common/README.md)开始。Chrome/Iron 快捷键方案已停止，公开仓库提供的是 [WebView SDK 预览](../sdk/webview-hotkeys/README.md)。
 
 这些文档只依赖仓库内文件。接手者无需取得维护者的私人交接、账号资料、历史候选安装器或机器上的临时测试目录。

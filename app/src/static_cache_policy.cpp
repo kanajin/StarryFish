@@ -93,10 +93,14 @@ std::optional<Entry> Admit(const Request& request, int status, const Headers& he
     if (directive == "public") is_public = true;
     if (directive.compare(0, 8, "no-cache") == 0 || directive.compare(0, 8, "no-store") == 0 || directive.compare(0, 7, "private") == 0) return {};
     if (directive.compare(0, 8, "max-age=") == 0) {
-      if (ttl) return {}; ttl = Number(directive.substr(8)); if (!ttl) return {};
+      if (ttl) return {};
+      ttl = Number(directive.substr(8));
+      if (!ttl) return {};
     }
     if (directive.compare(0, 9, "s-maxage=") == 0) {
-      if (shared_ttl) return {}; shared_ttl = Number(directive.substr(9)); if (!shared_ttl) return {};
+      if (shared_ttl) return {};
+      shared_ttl = Number(directive.substr(9));
+      if (!shared_ttl) return {};
     }
   }
   if (shared_ttl) ttl = shared_ttl;

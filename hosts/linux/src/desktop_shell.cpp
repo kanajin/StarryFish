@@ -1,6 +1,9 @@
 #include "desktop_shell.h"
 #include "platform_paths.h"
 #include "shell_model.h"
+#include "browser_policy.h"
+#include "game_navigation.h"
+#include "gbf_policy.h"
 #include "include/cef_app.h"
 #include "include/cef_color_ids.h"
 #include "include/base/cef_callback.h"
@@ -17,7 +20,9 @@
 #include <algorithm>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -25,14 +30,43 @@ namespace starryfish::linux_host {
 namespace {
 enum Command { Reload = 1, Add, Minimize, Maximize, Close, Theme, Menu, Title,
                CloseTab, NextTab, PreviousTab, Address, LayoutOne, LayoutTwo,
-               Light, Dark, Back, Forward, FirstTab = 1000 };
+               Light, Dark, Back, Forward, Home, Releases, Features, HideLoading, FirstAccelerator = 500, FirstTab = 1000 };
+int WindowCommand(starryfish::browser::Shortcut action) {
+  using starryfish::browser::Shortcut;
+  switch (action) {
+    case Shortcut::Address: return Address;
+    case Shortcut::NewTab: return Add;
+    case Shortcut::CloseTab: return CloseTab;
+    case Shortcut::NextTab: return NextTab;
+    case Shortcut::PreviousTab: return PreviousTab;
+    case Shortcut::Back: return Back;
+    case Shortcut::Forward: return Forward;
+    case Shortcut::Reload: return Reload;
+    default: return 0;
+  }
+}
 CefRect Bounds(const shell::Rect& r) { return {r.x, r.y, r.width, r.height}; }
 bool WebUrl(const std::string& value) {
   CefURLParts parts;
-  if (value.size() > 8192 || !CefParseURL(value, parts)) return false;
+  if (value.size() > starryfish::browser::kMaxAddressBytes || !CefParseURL(value, parts)) return false;
   const auto scheme = CefString(&parts.scheme).ToString();
   return (scheme == "https" || scheme == "http") && parts.host.length > 0 &&
          parts.username.length == 0 && parts.password.length == 0;
+}
+std::optional<std::string> AddressInput(std::string text) {
+  // Keep CEF's existing support for internationalized hosts and paths.
+  // Only the canonical HTTP(S) address enters the common submission policy.
+  if (text.size() > starryfish::browser::kMaxAddressBytes) return {};
+  if (std::any_of(text.begin(), text.end(), [](unsigned char ch) { return ch >= 0x80; })) {
+    if (std::any_of(text.begin(), text.end(), [](unsigned char ch) {
+          return ch < 0x20 || ch == 0x7f || ch == '\\';
+        })) return {};
+    if (text.find("://") == std::string::npos) text.insert(0, "https://");
+    CefURLParts parts;
+    if (!CefParseURL(text, parts) || parts.username.length || parts.password.length) return {};
+    text = CefString(&parts.spec).ToString();
+  }
+  return starryfish::browser::SubmittedAddress(text);
 }
 std::string Origin(const std::string& value) {
   CefURLParts parts;
@@ -64,7 +98,7 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
                           public CefMenuModelDelegate {
  public:
   ShellWindow(CefRefPtr<CefClient> client, std::string initial, std::filesystem::path config)
-      : client_(client), initial_(std::move(initial)), config_(std::move(config)) { LoadAppearance(); }
+      : client_(client), initial_(std::move(initial)), config_(std::move(config)) { LoadAppearance(); LoadDisplay(); }
 
   void OnWindowCreated(CefRefPtr<CefWindow> window) override {
     window_ = window;
@@ -82,15 +116,12 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
     menu_ = CefMenuButton::CreateMenuButton(this, "⋯"); menu_->SetID(Menu);
     menu_->SetTooltipText("菜单"); menu_->SetAccessibleName("菜单");
     window_->AddChildView(menu_);
-    window_->SetAccelerator(Add, 'T', false, true, false, true);
-    window_->SetAccelerator(CloseTab, 'W', false, true, false, true);
-    window_->SetAccelerator(NextTab, 9, false, true, false, true);
-    window_->SetAccelerator(PreviousTab, 9, true, true, false, true);
-    window_->SetAccelerator(Address, 'L', false, true, false, true);
+    // CEF requires unique IDs, including F5 and Ctrl+R for the same command.
+    int id = FirstAccelerator;
+    for (const auto& key : starryfish::browser::kWindowBindings) {
+      window_->SetAccelerator(id++, key.key, key.shift, key.primary, key.alt, true);
+    }
     window_->SetAccelerator(Menu, 'F', false, false, true, true);
-    window_->SetAccelerator(Reload, 116, false, false, false, true);
-    window_->SetAccelerator(Back, 37, false, false, true, true);
-    window_->SetAccelerator(Forward, 39, false, false, true, true);
     AddTab(initial_);
     ApplyTheme(); Place(); window_->Show();
     if (auto browser = CurrentBrowser()) browser->GetHost()->SetFocus(true);
@@ -129,15 +160,22 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
   void OnThemeChanged(CefRefPtr<CefView>) override { ApplyTheme(false); }
 
   void OnButtonPressed(CefRefPtr<CefButton> button) override { Perform(button->GetID()); }
-  bool OnAccelerator(CefRefPtr<CefWindow>, int command) override { Perform(command); return true; }
+  bool OnAccelerator(CefRefPtr<CefWindow>, int id) override {
+    if (id == Menu) { Perform(Menu); return true; }
+    const auto& bindings = starryfish::browser::kWindowBindings;
+    if (id < FirstAccelerator || id - FirstAccelerator >= static_cast<int>(std::size(bindings))) return false;
+    const int command = WindowCommand(bindings[id - FirstAccelerator].action);
+    if (!command) return false;
+    Perform(command);
+    return true;
+  }
   bool OnKeyEvent(CefRefPtr<CefTextfield> field, const CefKeyEvent& event) override {
     if (event.type != KEYEVENT_RAWKEYDOWN || event.windows_key_code != 13 ||
         (event.modifiers & (EVENTFLAG_CONTROL_DOWN | EVENTFLAG_ALT_DOWN | EVENTFLAG_COMMAND_DOWN))) return false;
-    auto url = field->GetText().ToString();
-    if (url.find(":") == std::string::npos) url = "https://" + url;
-    if (url == "about:blank" || WebUrl(url)) {
+    const auto url = AddressInput(field->GetText().ToString());
+    if (url && (*url == "about:blank" || WebUrl(*url))) {
       if (auto browser = CurrentBrowser()) {
-        browser->GetMainFrame()->LoadURL(url); browser->GetHost()->SetFocus(true);
+        browser->GetMainFrame()->LoadURL(*url); browser->GetHost()->SetFocus(true);
       }
     } else {
       field->SetAccessibleName("网址无效：仅支持 HTTP、HTTPS 和 about:blank");
@@ -147,9 +185,18 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
   void OnMenuButtonPressed(CefRefPtr<CefMenuButton> button, const CefPoint& point,
                             CefRefPtr<CefMenuButtonPressedLock>) override {
     auto menu = CefMenuModel::CreateMenuModel(this);
+    menu->AddItem(Home, "打开 GBF 主页");
     menu->AddItem(Back, "后退"); menu->AddItem(Forward, "前进"); menu->AddItem(Reload, "刷新");
     if (auto browser = CurrentBrowser()) {
-      menu->SetEnabled(Back, browser->CanGoBack()); menu->SetEnabled(Forward, browser->CanGoForward());
+      const auto frame = browser->GetMainFrame();
+      const bool game = frame && gbrowser::CopyableGameRoute<char>(frame->GetURL().ToString());
+      menu->SetEnabled(Back, game || browser->CanGoBack());
+      menu->SetEnabled(Forward, game || browser->CanGoForward());
+    }
+    if (auto features = menu->AddSubMenu(Features, "功能")) {
+      features->AddCheckItem(HideLoading, "隐藏GBF加载小人和文字");
+      features->SetChecked(HideLoading, hide_loading_);
+      features->SetEnabled(HideLoading, display_writable_);
     }
     menu->AddSeparator();
     menu->AddRadioItem(LayoutOne, "布局 1 · 右侧功能栏", 1);
@@ -158,7 +205,11 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
     menu->AddRadioItem(Light, "浅色天蓝", 2); menu->AddRadioItem(Dark, "深色群青", 2);
     menu->SetChecked(dark_ ? Dark : Light, true);
     menu->AddSeparator(); menu->AddItem(Add, "新建标签"); menu->AddItem(CloseTab, "关闭当前标签");
-    menu->SetEnabled(CloseTab, active_ != 1); menu->AddItem(Close, "退出");
+    menu->SetEnabled(CloseTab, active_ != 1);
+    menu->AddItem(Releases, "查看版本更新（当前 " + starryfish::browser::ProductVersion() + "）");
+    menu->SetEnabled(Add, tabs_.size() < starryfish::browser::kCompactTabLimit);
+    menu->SetEnabled(Releases, tabs_.size() < starryfish::browser::kCompactTabLimit);
+    menu->AddItem(Close, "退出");
     button->ShowMenu(menu, point, CEF_MENU_ANCHOR_TOPRIGHT);
   }
   void ExecuteCommand(CefRefPtr<CefMenuModel>, int command, cef_event_flags_t) override { Perform(command); }
@@ -189,12 +240,14 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
   void BrowserClosed(CefRefPtr<CefBrowser> browser) override {
     auto* tab = Find(browser);
     if (!tab) return;
-    const auto id = tab->id; tab->epoch.Invalidate();
+    const auto id = tab->id;
+    const auto position = static_cast<size_t>(tab - tabs_.data());
+    tab->epoch.Invalidate();
     if (tab->view) content_->RemoveChildView(tab->view);
     window_->RemoveChildView(tab->button);
     std::erase_if(tabs_, [id](const Tab& item) { return item.id == id; });
     if (tabs_.empty()) { window_->Close(); return; }
-    if (active_ == id) active_ = tabs_.front().id;
+    if (active_ == id) active_ = tabs_[starryfish::browser::NeighborAfterClose(position, tabs_.size())].id;
     Select(active_); Place();
   }
   void TitleChanged(CefRefPtr<CefBrowser> browser, const CefString& title) override {
@@ -213,9 +266,17 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
   void NavigationStarted(CefRefPtr<CefBrowser> browser) override {
     if (auto* tab = Find(browser)) {
       const auto frame = browser->GetMainFrame();
+      if (!frame || !frame->IsMain() || !frame->IsValid()) return;
       tab->ticket = tab->epoch.Navigate(frame->GetIdentifier(), Origin(frame->GetURL()));
+      if (hide_loading_) ApplyDisplay(frame);
       tab->button->SetImage(CEF_BUTTON_STATE_NORMAL, nullptr); tab->button->SetText("◇");
     }
+  }
+  void NavigationFinished(CefRefPtr<CefBrowser> browser) override {
+    // The renderer may not have had a script context yet at OnLoadStart.
+    auto* tab = Find(browser);
+    if (hide_loading_ && tab && !tab->tearing_down && !tab->close_pending &&
+        tab->epoch.Current(tab->ticket)) ApplyDisplay(browser->GetMainFrame());
   }
   bool AllowNavigation(CefRefPtr<CefBrowser> browser, const std::string& url) override {
     const bool allowed = WebUrl(url) || url == "about:blank" || url == initial_;
@@ -245,7 +306,7 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
     std::string title;
     bool close_pending = false;
     bool tearing_down = false;
-    CefRefPtr<CefBrowser> browser;
+    CefRefPtr<CefBrowser> browser = nullptr;
   };
   CefRefPtr<CefLabelButton> Button(int id, const char* text, const char* tooltip) {
     auto button = CefLabelButton::CreateLabelButton(this, text);
@@ -266,7 +327,7 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
     return nullptr;
   }
   void AddTab(const std::string& url) {
-    if (!window_ || tabs_.size() >= 8 || closing_window_ ||
+    if (!window_ || tabs_.size() >= starryfish::browser::kCompactTabLimit || closing_window_ ||
         next_id_ > std::numeric_limits<int>::max() - FirstTab) return;
     const int id = next_id_;
     auto button = CefLabelButton::CreateLabelButton(this, "◇");
@@ -309,14 +370,31 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
         break;
       case NextTab: case PreviousTab:
         for (size_t i = 0; i < tabs_.size(); ++i) if (tabs_[i].id == active_) {
-          Select(tabs_[(i + (command == NextTab ? 1 : tabs_.size() - 1)) % tabs_.size()].id); break;
+          Select(tabs_[starryfish::browser::CycleTab(i, tabs_.size(), command == PreviousTab)].id); break;
         }
         break;
       case Address: address_->RequestFocus(); address_->SelectAll(false); break;
       case Menu: menu_->TriggerMenu(); break;
       case Reload: if (browser) browser->Reload(); break;
-      case Back: if (browser) browser->GoBack(); break;
-      case Forward: if (browser) browser->GoForward(); break;
+      case Home:
+        if (!tabs_.empty() && tabs_.front().id == 1 && tabs_.front().browser) {
+          Select(1);
+          tabs_.front().browser->GetMainFrame()->LoadURL(gbrowser::GbfHomeUrl());
+        }
+        break;
+      case HideLoading: ToggleDisplay(); break;
+      case Releases: AddTab(starryfish::browser::kReleasesUrl); break;
+      case Back: case Forward:
+        if (browser) {
+          const auto frame = browser->GetMainFrame();
+          if (!frame) break;
+          const auto source = frame->GetURL().ToString();
+          if (gbrowser::CopyableGameRoute<char>(source))
+            frame->ExecuteJavaScript(std::string(gbrowser::GameHistorySource(command == Forward)), source, 0);
+          else if (command == Forward) browser->GoForward();
+          else browser->GoBack();
+        }
+        break;
       case Minimize: window_->Minimize(); break;
       case Maximize: if (window_->IsMaximized()) window_->Restore(); else window_->Maximize(); break;
       case Close: window_->Close(); break;
@@ -325,6 +403,37 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
       case LayoutOne: case LayoutTwo: two_rows_ = command == LayoutTwo; Place(); SaveAppearance(); break;
       default: break;
     }
+  }
+  void LoadDisplay() {
+    try {
+      const auto bytes = ReadPrivateFile(config_, "loading-display.state", 64);
+      if (!bytes) return;
+      const auto hidden = starryfish::browser::DecodeHiddenLoading(*bytes);
+      if (!hidden) throw std::runtime_error("Invalid display setting");
+      hide_loading_ = *hidden;
+    } catch (const std::exception&) {
+      display_writable_ = false;
+      std::cerr << "Loading display setting unavailable; original retained\n";
+    }
+  }
+  void ApplyDisplay(CefRefPtr<CefFrame> frame) {
+    if (!frame || !frame->IsMain() || !frame->IsValid()) return;
+    const auto url = frame->GetURL().ToString();
+    if (!url.starts_with("https://game.granbluefantasy.jp/") || !gbrowser::IsGbfPageUrl(url)) return;
+    // The fixed script also checks the actual top-level origin when it runs.
+    frame->ExecuteJavaScript(starryfish::browser::LoadingDisplayScript(hide_loading_), url, 0);
+  }
+  void ToggleDisplay() {
+    if (!display_writable_) return;
+    try {
+      AtomicWrite(config_, "loading-display.state", starryfish::browser::EncodeHiddenLoading(!hide_loading_));
+    } catch (const std::exception&) {
+      std::cerr << "Loading display setting could not be saved\n";
+      return;
+    }
+    hide_loading_ = !hide_loading_;
+    for (const auto& tab : tabs_)
+      if (tab.browser && !tab.tearing_down && !tab.close_pending) ApplyDisplay(tab.browser->GetMainFrame());
   }
   void LoadAppearance() {
     try {
@@ -388,9 +497,9 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
     }
     address_->SetBounds(Bounds(layout.address)); menu_->SetBounds(Bounds(layout.menu));
     content_->SetBounds(Bounds(layout.content));
-    const auto icons = shell::IconTabs(layout.tabs.width, layout.tabs.height, tabs_.size());
+    const gbrowser::icon_tabs::Layout icons(layout.tabs.width, layout.tabs.height, tabs_.size());
     for (size_t i = 0; i < tabs_.size(); ++i) {
-      auto bounds = icons[i]; bounds.x += layout.tabs.x; bounds.y += layout.tabs.y;
+      auto bounds = icons.Item(i); bounds.x += layout.tabs.x; bounds.y += layout.tabs.y;
       tabs_[i].button->SetBounds(Bounds(bounds));
       if (tabs_[i].view) tabs_[i].view->SetBounds({0, 0, layout.content.width, layout.content.height});
     }
@@ -411,6 +520,7 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
   int next_id_ = 1, active_ = 0;
   bool dark_ = false, two_rows_ = false, placing_ = false, closing_window_ = false;
   bool settings_writable_ = true;
+  bool display_writable_ = true, hide_loading_ = false;
   IMPLEMENT_REFCOUNTING(ShellWindow);
 };
 }  // namespace

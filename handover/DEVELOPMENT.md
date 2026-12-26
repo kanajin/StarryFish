@@ -6,7 +6,8 @@
 |---|---|
 | [Windows 主入口](../hosts/webview2/src/main.cpp) | WebView 生命周期、窗口布局、输入与各项功能接入 |
 | [Windows 构建脚本](../hosts/webview2/build.py) | 构建、检查、输入指纹和产物校验 |
-| [共享源码](../app/) | C++/Python 支持代码；仍包含 Windows 专用宏和系统库 |
+| [共享核心与验证](../hosts/common/README.md) | 三端共用的 C++17 库、页面脚本、产品版本和测试 |
+| [Windows 支持库](../app/CMakeLists.txt) | Windows 专用宏和系统库，与可移植目标分开 |
 | [安装器](../hosts/webview2/setup/) | 安装、更新、组件重载和卸载 |
 | [双窗状态](../hosts/webview2/src/dual_transition.h) | 单次外框调整、创建门禁和取消处理 |
 | [快捷键状态](../hosts/webview2/src/character_shortcuts.h) 与 [页面探测](../hosts/webview2/src/character_shortcuts.js) | 输入队列、动作状态与目标定位 |
@@ -17,7 +18,7 @@
 
 ## 从源码开始
 
-Linux 接续从 [CachyOS 宿主入口](../hosts/linux/README.md) 和 [验收账本](../hosts/linux/PORTING_PLAN.md) 开始。linux 分支已有锁定 CEF、首次原生构建及隔离桌面检查，已继续接入双布局、主题记忆和基础标签导航。平台无关模型位于 hosts/common；Linux 收据覆盖该目录，Windows 尚未迁入。双窗、完整消息桥和后续功能仍未完成。下面的工具链要求专用于 Windows，不应套用到 Linux。
+共同功能先在仓库根目录运行 `python -B app/portable/build.py test`。三端都以根目录的 `VERSION` 为准。Linux 接续见 [CachyOS 宿主入口](../hosts/linux/README.md) 和 [验收账本](../hosts/linux/PORTING_PLAN.md)，macOS 接续见 [Apple Silicon 预览说明](../hosts/macos/PREVIEW.md)。以下工具链要求只适用于 Windows。
 
 需要 Windows x64、VS2022 C++ 桌面工具链及 Windows SDK、CMake、Roslyn/.NET Framework 4.8 编译引用、Python 3.11+ 和 Node.js。完整环境说明见 [README](../README.md)。在仓库根目录执行：
 

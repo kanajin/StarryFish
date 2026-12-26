@@ -37,7 +37,7 @@ ProxyPreferenceState DecodeProxyPreference(const std::string& bytes) {
   for (const auto choice : {std::optional<ProxyAction>{}, std::optional<ProxyAction>{ProxyAction::Acgpower},
       std::optional<ProxyAction>{ProxyAction::Direct}, std::optional<ProxyAction>{ProxyAction::Island}})
     for (bool uncertain : {false, true}) {
-      ProxyPreferenceState state{choice, uncertain};
+      ProxyPreferenceState state{choice, uncertain, {}};
       if (EncodeProxyPreference(state) == bytes) return state;
     }
   throw std::runtime_error("代理选择记录损坏，保留原文件，不自动恢复");

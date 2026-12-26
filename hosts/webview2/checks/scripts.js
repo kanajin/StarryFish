@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const source = name => fs.readFileSync(path.join(__dirname, '../src', name), 'utf8');
+const source = name => fs.readFileSync(path.join(__dirname, name === 'pane_pointer.js' ? '../src' : '../../../app/src', name), 'utf8');
 const id = 'abcdefghijklmnopabcdefghijklmnop';
 const expected = `chrome-extension://${id}/options.html`;
 function context() {

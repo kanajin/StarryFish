@@ -189,7 +189,7 @@ class BuildChecks(unittest.TestCase):
         build_dir = self.root / ".build"
         build_dir.mkdir()
         value = self.lock()
-        receipt = {"schema": 1, "platform": "linux-x86_64", "sources": {"a": "one"},
+        receipt = {"schema": 1, "platform": "linux-x86_64", "desktop": build.desktop.identity(), "sources": {"a": "one"},
                    "cef": value, "outputs": {"StarryFish": "one"}}
         build.atomic_json(build_dir / "build-receipt.json", receipt)
         with mock.patch.object(build, "linux_only"), mock.patch.object(build, "dependency"), \
@@ -206,6 +206,13 @@ class BuildChecks(unittest.TestCase):
             build.atomic_json(build_dir / "build-receipt.json", changed)
             with self.assertRaises(ValueError):
                 build.verify(build_dir, value)
+
+    def test_portable_library_and_product_version_are_inputs(self):
+        manifest = build.source_manifest()
+        for name in ("VERSION", "app/portable/sources.txt", "app/src/gbf_policy.cpp",
+                     "app/checks/desktop.cpp", "hosts/common/browser_policy.cpp",
+                     "app/src/loading_display.js", "app/portable/loading_script.h.in"):
+            self.assertEqual(manifest["desktop/" + name], build.digest(build.REPO / name))
 
     def test_shared_model_changes_invalidate_host_fingerprint(self):
         host, common = self.root / "linux", self.root / "common"

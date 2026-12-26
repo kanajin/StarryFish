@@ -1,0 +1,87 @@
+name: Shared desktop checks
+
+on:
+  push:
+    branches-ignore: ['main']  # main runs this via the Windows workflow
+    paths: &sources
+      - 'VERSION'
+      - 'app/**'
+      - 'hosts/**'
+      - '.gitattributes'
+      - '.github/workflows/*.yml'
+  pull_request:
+    paths: *sources
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      identity: ${{ steps.source.outputs.identity }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: source
+        run: |
+          identity=$(python3 -B app/portable/build.py identity)
+          echo "identity=$identity" >> "$GITHUB_OUTPUT"
+
+  shared:
+    needs: reference
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Compile and test the same shared sources
+        env:
+          EXPECTED: ${{ needs.reference.outputs.identity }}
+        run: python -B app/portable/build.py test --expected "$EXPECTED"
+      - name: Check shared page adapters in an isolated VM
+        run: |
+          node hosts/webview2/checks/loading_display.cjs
+          node hosts/webview2/checks/scripts.js
+          node hosts/webview2/checks/login_resume.cjs
+          node hosts/webview2/checks/proxy_profiles.cjs
+      - name: Check Linux build tools without a CEF runtime
+        if: runner.os == 'Linux'
+        run: python -B hosts/linux/build.py test --portable
+      - name: Check macOS build inputs without an app bundle
+        if: runner.os == 'macOS'
+        run: python -B hosts/macos/checks/build_inputs.py
+
+  windows-host:
+    # Main already builds this host. Catch adapter breakage before merging too.
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/refactor/desktop'
+    needs: shared
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: py -3.12 -B tools/privacy_scan.py
+      - run: py -3.12 -B tools/fetch_dependencies.py
+      - run: py -3.12 -B build.py build
+        working-directory: hosts/webview2
+      - run: py -3.12 -B build.py test
+        working-directory: hosts/webview2
+      - run: py -3.12 -B build.py verify
+        working-directory: hosts/webview2

@@ -1,21 +1,16 @@
 #pragma once
 #include "skill_cooldown.h"
+#include "skill_overlay_geometry.h"
 #include "ui_theme.h"
 #include <windowsx.h>
 #include <stdexcept>
 
 namespace gbrowser::webview::cooldown {
-constexpr int kStripWidth = 500, kStripHeight = 54;
+using gbrowser::cooldown::kStripWidth;
+using gbrowser::cooldown::kStripHeight;
+using gbrowser::cooldown::FittedDpi;
 inline int ResizePercent(int initial, SIZE size, POINT delta) {
-  const double length = static_cast<double>(size.cx) * size.cx + static_cast<double>(size.cy) * size.cy;
-  if (length <= 0) return (std::clamp)(initial, 50, 200);
-  const double change = (static_cast<double>(delta.x) * size.cx + static_cast<double>(delta.y) * size.cy) / length;
-  return static_cast<int>(std::lround((std::clamp)(initial * (1.0 + change), 50.0, 200.0)));
-}
-inline unsigned FittedDpi(unsigned owner_dpi, int percent, int width, int height) {
-  const auto desired = MulDiv(static_cast<int>(owner_dpi), (std::clamp)(percent, 50, 200), 100);
-  return static_cast<unsigned>((std::max)(1, (std::min)({desired, (std::max)(1, width) * 96 / kStripWidth,
-      (std::max)(1, height) * 96 / kStripHeight})));
+  return gbrowser::cooldown::ResizePercent(initial, size.cx, size.cy, delta.x, delta.y);
 }
 inline void PaintStrip(HDC dc, const UiTheme& theme, unsigned dpi, const Snapshot& snapshot, bool secondary, bool hover) {
   const auto scale = [dpi](int value) { return MulDiv(value, static_cast<int>(dpi), 96); };

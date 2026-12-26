@@ -1,16 +1,12 @@
 #pragma once
 #include "user_state.h"
-#include "proxy_initialization.h"
+#include "proxy_preference_model.h"
 
 namespace gbrowser::webview {
-struct ProxyPreferenceState {
-  std::optional<ProxyAction> choice;
-  bool uncertain = false;
-  std::string custom_name;
-};
-ProxyAction DecodeInstallChoice(const std::string& bytes);
-std::string EncodeProxyPreference(const ProxyPreferenceState& state);
-ProxyPreferenceState DecodeProxyPreference(const std::string& bytes);
+using gbrowser::ProxyPreferenceState;
+using gbrowser::DecodeInstallChoice;
+using gbrowser::EncodeProxyPreference;
+using gbrowser::DecodeProxyPreference;
 // Gbrowser-owned per-UDF record, never a substitute for worker/effective proxy
 // readback. Persist unknown submission before dispatch to avoid restart replay.
 class ProxyPreference {

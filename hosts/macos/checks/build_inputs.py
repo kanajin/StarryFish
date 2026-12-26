@@ -16,6 +16,7 @@ import subprocess
 HOST = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HOST))
 from build import APP, BUILD, CEF, checked, inspect_bytes, verify_extension_files, verify_bundle, user_script_members, ROOT, ASSET_HASHES, bundled_extensions, runtime_manifest
+from build import desktop, plist, source_inputs
 from user_script_package import assemble
 
 
@@ -220,21 +221,35 @@ class BuildInputs(unittest.TestCase):
                     self.assertEqual(result.returncode, 2)
                     self.assertEqual(list(root.iterdir()), [])
 
+    def test_version_and_shared_input_inventory(self):
+        inputs = source_inputs()
+        for path, expected in desktop.shared_inputs().items():
+            self.assertEqual(inputs[path], expected)
+        for filename in ('app/src/scripts/script_groups.json', 'app/src/proxy_bridge.js'):
+            self.assertIn(filename, inputs)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'Contents').mkdir()
+            plist(root, 'StarryFish', 'org.starryfish.test')
+            info = plistlib.loads((root / 'Contents/Info.plist').read_bytes())
+            self.assertEqual(info['CFBundleShortVersionString'], desktop.version())
+
     def test_fixed_user_script_assembly_rejects_changed_assets(self):
         raw = {name: (ROOT / 'app/src/bundled_assets' / name).read_bytes() for name in ASSET_HASHES}
-        adapters = {p.name: p.read_bytes() for p in (ROOT / 'hosts/webview2/src/scripts').iterdir()}
-        good = assemble(raw, adapters)
+        adapters = {p.name: p.read_bytes() for p in (ROOT / 'app/src/scripts').iterdir()}
+        good = assemble(raw, adapters, static_registration=True)
+        self.assertEqual(good, user_script_members())
         changed = dict(raw)
         changed['gbf-bookmark-0.2.8.user.js'] += b'\nchanged'
         with self.assertRaises(ValueError):
-            assemble(changed, adapters)
+            assemble(changed, adapters, static_registration=True)
         missing = dict(adapters)
         del missing['isolated_bridge.js']
         with self.assertRaises(ValueError):
-            assemble(raw, missing)
+            assemble(raw, missing, static_registration=True)
         self.assertEqual(good['gbf-bookmark.js'], raw['gbf-bookmark-0.2.8.user.js'])
         self.assertEqual(good['gbf-translation.js'], raw['gbf-translation-2.9.5.user.js'])
-        self.assertEqual(good['manifest.json'], adapters['manifest.json'])
+        self.assertTrue(json.loads(good['manifest.json'])['content_scripts'])
 
     @unittest.skipUnless((BUILD / 'StarryFish.app').exists(), 'build the candidate first')
     def test_packaged_user_scripts_and_notices(self):

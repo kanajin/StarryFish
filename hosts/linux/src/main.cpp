@@ -16,6 +16,8 @@
 #include "platform_paths.h"
 #include "diagnostics.h"
 #include "desktop_shell.h"
+#include "gbf_policy.h"
+#include "browser_policy.h"
 
 #include <algorithm>
 #include <array>
@@ -26,8 +28,6 @@
 #include <vector>
 
 namespace {
-
-constexpr char kHomeUrl[] = "https://game.granbluefantasy.jp/#mypage";
 
 class BrowserClient final : public CefClient,
                             public CefDisplayHandler,
@@ -76,11 +76,12 @@ class BrowserClient final : public CefClient,
     // Browser zoom only. Game automation and synthetic input are not connected.
     if (event.type != KEYEVENT_RAWKEYDOWN || !(event.modifiers & EVENTFLAG_CONTROL_DOWN) ||
         (event.modifiers & (EVENTFLAG_ALT_DOWN | EVENTFLAG_COMMAND_DOWN))) return false;
-    const int key = event.windows_key_code;  // CEF's cross-platform virtual key.
-    const bool more = key == 187 || key == 107;  // OEM_PLUS / ADD
-    const bool less = key == 189 || key == 109;  // OEM_MINUS / SUBTRACT
-    if (!more && !less && key != '0') return false;
-    if ((event.modifiers & EVENTFLAG_SHIFT_DOWN) && !more) return false;
+    using starryfish::browser::Shortcut;
+    const auto action = starryfish::browser::MatchShortcut(event.windows_key_code, true,
+        (event.modifiers & EVENTFLAG_SHIFT_DOWN) != 0, false);
+    const bool more = action == Shortcut::ZoomIn;
+    const bool less = action == Shortcut::ZoomOut;
+    if (!more && !less && action != Shortcut::ZoomReset) return false;
     constexpr std::array<double, 12> scales{0.5, 0.67, 0.8, 0.9, 1.0, 1.1,
                                           1.25, 1.5, 1.75, 2.0, 2.5, 3.0};
     const double current = std::pow(1.2, browser->GetHost()->GetZoomLevel());
@@ -104,6 +105,7 @@ class BrowserClient final : public CefClient,
 
   void OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool loading,
                             bool, bool) override {
+    if (!loading && shell_) shell_->NavigationFinished(browser);
     if (!loading && CefCommandLine::GetGlobalCommandLine()->HasSwitch("diagnostic-page"))
       starryfish::linux_host::ReportDiagnosticPage(browser);
   }
@@ -178,7 +180,7 @@ class StarryFishApp final : public CefApp,
     const auto command = CefCommandLine::GetGlobalCommandLine();
     const auto initial_url = command->HasSwitch("diagnostic-page")
         ? starryfish::linux_host::DiagnosticUrl(command->GetSwitchValue("diagnostic-page"))
-        : (command->HasSwitch("smoke-test") ? "about:blank" : kHomeUrl);
+        : (command->HasSwitch("smoke-test") ? "about:blank" : gbrowser::GbfHomeUrl());
     client_->SetShell(starryfish::linux_host::CreateDesktopShell(client_, initial_url, config_));
   }
 

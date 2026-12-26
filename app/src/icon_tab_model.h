@@ -5,7 +5,7 @@
 
 namespace gbrowser::icon_tabs {
 constexpr size_t kMaximum = 16;
-struct Rect { int x, y, width, height; };
+struct Rect { int x = 0, y = 0, width = 0, height = 0; };
 inline int PreferredWidth(size_t count,int pill,int gap) {
   if(pill<=0 || pill>10000 || gap<0 || gap>10000) throw std::invalid_argument("Invalid tab metrics");
   const int n=static_cast<int>(std::min(count,kMaximum));
