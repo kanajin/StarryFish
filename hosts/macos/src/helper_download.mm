@@ -88,9 +88,9 @@ bool HelperDownloadChunk(size_t received,size_t count,size_t limit){return limit
     failed_=true; [task cancel]; return;
   }
   if (output >= 0) {
-    const auto* bytes = static_cast<const char*>(data.bytes);
+    const auto* chunk = static_cast<const char*>(data.bytes);
     for (size_t offset=0; offset<data.length;) {
-      const auto size = write(output, bytes+offset, data.length-offset);
+      const auto size = write(output, chunk+offset, data.length-offset);
       if (size < 0 && errno == EINTR) continue;
       if (size <= 0) { failed_=true; [task cancel]; return; }
       offset += size;

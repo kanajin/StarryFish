@@ -240,16 +240,28 @@ struct RestorePlan {
     // Destinations are derived solely from the installed, verified roles.
     auto browser = std::make_shared<PrivateDirectory>(profile.path()/"Browser");
     Check(browser->Empty());
-    auto target = PrivateDirectory::CreateUnder(browser->path(),"Default");
+    browser->CreateChild("Default");
+    PrivateDirectory target(browser->path()/"Default");
+    // Chromium's own schema uses spaces. The normal application leaf policy
+    // intentionally forbids them. Only these three literal directory names
+    // can be created, each exactly once under this new, pinned Default.
+    auto fresh = [&](const char* folder) {
+      target.Verify();
+      Check(!mkdirat(target.fd(),folder,0700) && !fsync(target.fd()));
+      target.Verify();
+      return std::make_unique<PrivateDirectory>(target.path()/folder);
+    };
+    std::array<std::unique_ptr<PrivateDirectory>,2> parents;
     for (const auto& store : stores) {
-      auto parent = PrivateDirectory::CreateUnder(target->path(),folders[store.area]);
-      WriteNewExtensionStore(*parent,ids[store.role],store.data);
+      auto& parent = parents.at(store.area);
+      if (!parent) parent = fresh(folders[store.area]);
+      WriteNewExtensionStore(*parent,ids.at(store.role),store.data);
     }
     if (!pages.empty()) {
-      auto parent = PrivateDirectory::CreateUnder(target->path(),"Local Storage");
+      auto parent = fresh("Local Storage");
       WriteNewLocalStorage(*parent,"leveldb",pages);
     }
-    target->Verify(); browser->Verify();
+    target.Verify(); browser->Verify();
   }
 };
 }  // namespace

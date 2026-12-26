@@ -55,6 +55,7 @@ int main() {
       NSMutableDictionary* doc = [NSJSONSerialization JSONObjectWithData:raw
                                               options:NSJSONReadingMutableContainers error:nil];
       doc[@"extensions"][1][@"local"][@"buff"]=@[@101,@202];
+      doc[@"extensions"][2][@"local"][@"theme"]=@"light";
       doc[@"extensions"][1][@"sync"][@"marked"]=@YES;
       doc[@"extensions"][1][@"page"][@"panel"]=@"compact";
       NSString* origin=@"https://game.granbluefantasy.jp";
@@ -69,9 +70,11 @@ int main() {
       const HelperIds roles{std::string(32,'a'),std::string(32,'b')};
       phase = 3;
       const auto full=ImportProfile(store,"With helper",fixture,roles);
+      phase = 31;
       Check(store.selected()==original && store.OpenProfile(full)->Read("components.verified").has_value());
       store.Activate(full);
       catalogue.reset();
+      phase = 32;
       auto closed=starryfish::mac::ProfileStore::OpenExistingReadOnly(data->path());
       phase = 4;
       const auto out=CollectClosedSettings(*closed,ExportRequest{full,roles,EncodeProfile("With helper",settings)});
@@ -79,6 +82,7 @@ int main() {
           length:out.bytes().size()] options:0 error:nil];
       phase = 5;
       Check([roundtrip[@"extensions"][1] isEqual:doc[@"extensions"][1]]);
+      Check([roundtrip[@"extensions"][2] isEqual:doc[@"extensions"][2]]);
       Check([roundtrip[@"sites"][origin][@"gbf-bookmark:data"] isEqual:doc[@"sites"][origin][@"gbf-bookmark:data"]]);
       Check([roundtrip[@"sites"][origin][@"blhxfy:setting"] isEqual:@"{}"]);
       Check(!roundtrip[@"sites"][origin][@"unrelated"]);

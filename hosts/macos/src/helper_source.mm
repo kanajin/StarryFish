@@ -33,7 +33,7 @@ HelperSource Snapshot(const std::string& repository,const HelperFetch& fetch){
 MacPreview LatestMacPreview(const HelperFetch& fetch) {
   @autoreleasepool {
     const std::string releases = "https://github.com/kanajin/StarryFish/releases";
-    const auto entries = CheckedJson(fetch("https://api.github.com/repos/kanajin/StarryFish/releases?per_page=30",
+    id entries = CheckedJson(fetch("https://api.github.com/repos/kanajin/StarryFish/releases?per_page=30",
                                            1024*1024), 1024*1024);
     Need([entries isKindOfClass:[NSArray class]] && [entries count] <= 30);
     MacPreview latest;
