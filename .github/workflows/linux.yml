@@ -50,15 +50,20 @@ jobs:
         run: |
           python3 -B hosts/linux/build.py doctor
           node --version
-          pkg-config --exists x11 openssl
+          pkg-config --print-errors --exists openssl
       - name: Read JSON and X11 development headers from the distribution package in a temporary directory
         working-directory: ${{ runner.temp }}
         run: |
+          set -euo pipefail
+          cd "$(mktemp -d "$RUNNER_TEMP/linux-headers.XXXXXXXX")"
           mkdir -p lists/partial
           apt-get -o Dir::State::lists="$PWD/lists" -o Dir::Cache="$PWD" update
-          apt-get -o Dir::State::lists="$PWD/lists" download nlohmann-json3-dev libxtst-dev libxi-dev libxfixes-dev
+          apt-get -o Dir::State::lists="$PWD/lists" download nlohmann-json3-dev \
+            x11proto-dev libx11-dev libxext-dev libxtst-dev libxi-dev libxfixes-dev
           for file in *.deb; do dpkg-deb --extract "$file" headers; done
-          echo "CPLUS_INCLUDE_PATH=$PWD/headers/usr/include" >> "$GITHUB_ENV"
+          export CPLUS_INCLUDE_PATH="$PWD/headers/usr/include"
+          printf '#include <X11/Xlib.h>\n#include <X11/extensions/XTest.h>\n' | c++ -x c++ -fsyntax-only -
+          echo "CPLUS_INCLUDE_PATH=$CPLUS_INCLUDE_PATH" >> "$GITHUB_ENV"
       - name: Exercise synthetic XDG, socket, proxy and cache checks
         run: python3 -B hosts/linux/build.py test --models
       - name: Type-check Linux adapters against the pinned CEF SDK
