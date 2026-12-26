@@ -10,10 +10,10 @@
 #include <atomic>
 #include <mutex>
 #ifdef STARRYFISH_SHELL_SMOKE
-#include "../checks/login_fixture.h"
+#include "login_fixture.h"
 #include <iostream>
 #endif
-namespace starryfish::mac {
+namespace starryfish::cef {
 namespace {
 gbrowser::GbfFrameScope FrameScope(CefRefPtr<CefFrame> frame){
   gbrowser::GbfFrameScope scope;scope.subframe=frame && !frame->IsMain();
@@ -57,7 +57,7 @@ class LoginRequests : public CefResourceRequestHandler {
   }
   void OnProtocolExecution(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame>,CefRefPtr<CefRequest>,bool& allow)override{allow=false;}
 #ifdef STARRYFISH_SHELL_SMOKE
-  CefRefPtr<CefResourceHandler> GetResourceHandler(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame>,CefRefPtr<CefRequest> request)override{return access_->synthetic?LoginPopupFixture(request):nullptr;}
+  CefRefPtr<CefResourceHandler> GetResourceHandler(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame>,CefRefPtr<CefRequest> request)override{return access_->synthetic?starryfish::mac::LoginPopupFixture(request):nullptr;}
 #endif
  private:
   std::shared_ptr<LoginAccess> access_;bool navigation_,download_;std::string initiator_;
@@ -83,10 +83,12 @@ void LoginClient::OnAfterCreated(CefRefPtr<CefBrowser> browser){
 }
 void LoginClient::OnBeforeClose(CefRefPtr<CefBrowser> browser){
   CEF_REQUIRE_UI_THREAD();const bool resume=access_->active.exchange(false) && resume_;access_->RevokeRedirect();
-  if(callbacks_.closed)callbacks_.closed(browser,resume);browser_=nullptr;source_=nullptr;callbacks_={};
+  if(callbacks_.closed)callbacks_.closed(browser,resume);
+  browser_=nullptr;source_=nullptr;callbacks_={};
 }
 bool LoginClient::OnBeforeBrowse(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame> frame,CefRefPtr<CefRequest> request,bool,bool redirected){
-  if(!access_->active)return true;const auto url=request->GetURL().ToString();
+  if(!access_->active)return true;
+  const auto url=request->GetURL().ToString();
   if(frame->IsMain()){
     std::lock_guard held(access_->mutex);
     if(!access_->redirect.Navigation(url,redirected))access_->redirect={};
@@ -128,7 +130,8 @@ void LoginChannelProbe::Result(int id,bool success,const std::string& bytes){
   Finish(response && !response->HasKey("exceptionDetails") && result && result->GetType("value")==VTYPE_BOOL && result->GetBool("value"));
 }
 void LoginChannelProbe::Finish(bool visible){
-  if(complete_)return;complete_=true;pending_=0;registration_=nullptr;browser_=nullptr;current_={};
+  if(complete_)return;
+  complete_=true;pending_=0;registration_=nullptr;browser_=nullptr;current_={};
   auto reply=std::move(reply_);reply_={};if(reply)reply(visible);
 }
 void LoginChannelProbe::Cancel(){complete_=true;pending_=0;registration_=nullptr;browser_=nullptr;current_={};reply_={};}

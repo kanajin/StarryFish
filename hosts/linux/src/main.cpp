@@ -16,7 +16,12 @@
 #include "platform_paths.h"
 #include "diagnostics.h"
 #include "desktop_shell.h"
+#include "cache_router.h"
 #include "gbf_policy.h"
+#include "capture_host.h"
+#include "download_prompt.h"
+#include <charconv>
+#include <string_view>
 #include "browser_policy.h"
 
 #include <algorithm>
@@ -33,6 +38,7 @@ class BrowserClient final : public CefClient,
                             public CefDisplayHandler,
                             public CefLoadHandler,
                             public CefKeyboardHandler,
+                            public CefDownloadHandler,
                             public CefRequestHandler,
                             public CefJSDialogHandler,
                             public CefLifeSpanHandler {
@@ -43,6 +49,32 @@ class BrowserClient final : public CefClient,
   CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
   CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override { return this; }
+  CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
+  bool CanDownload(CefRefPtr<CefBrowser>, const CefString& url, const CefString& method) override {
+    return method == "GET" && gbrowser::IsBrowserNetworkUrl(url) && !gbrowser::IsGbfLoginUrl(url);
+  }
+  bool OnBeforeDownload(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDownloadItem> item,
+                        const CefString&, CefRefPtr<CefBeforeDownloadCallback> callback) override {
+    const auto allowed = [](const CefString& url) {
+      return gbrowser::IsBrowserNetworkUrl(url) && !gbrowser::IsGbfLoginUrl(url);
+    };
+    if (shell_ && item->IsValid() && allowed(item->GetURL()) && allowed(item->GetOriginalUrl()) &&
+        browser->GetMainFrame() && allowed(browser->GetMainFrame()->GetURL()) &&
+        starryfish::cef::PrepareDownloadPrompt(browser->GetHost()->GetRequestContext()))
+      callback->Continue(CefString(), true);
+    return true;  // No fallback to an unprompted default path.
+  }
+  void OnDownloadUpdated(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> item,
+                         CefRefPtr<CefDownloadItemCallback> callback) override {
+    if (shell_ && item->IsValid()) shell_->Download(item, callback);
+  }
+  const auto& cache_router() const { return router_; }
+  CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
+      CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>, CefRefPtr<CefRequest>,
+      bool navigation, bool download, const CefString&, bool&) override {
+    if (!browser || navigation || download) return nullptr;
+    return router_->Handler(browser->GetIdentifier());
+  }
   void SetShell(CefRefPtr<starryfish::linux_host::DesktopShell> shell) {
     shell_ = shell;
     for (const auto& browser : browsers_) shell_->BrowserCreated(browser);
@@ -56,6 +88,9 @@ class BrowserClient final : public CefClient,
                    CefLoadHandler::TransitionType) override {
     if (frame->IsMain() && shell_) shell_->NavigationStarted(browser);
   }
+  void OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int status) override {
+    if (frame && frame->IsMain() && shell_) shell_->MainResponse(browser, frame, status);
+  }
   void OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                        const CefString& url) override {
     if (frame->IsMain() && shell_) shell_->AddressChanged(browser, url);
@@ -63,17 +98,21 @@ class BrowserClient final : public CefClient,
   void OnFaviconURLChange(CefRefPtr<CefBrowser> browser, const std::vector<CefString>& urls) override {
     if (shell_) shell_->FaviconChanged(browser, urls);
   }
-  bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString&,
-                     const CefString&, CefLifeSpanHandler::WindowOpenDisposition, bool, const CefPopupFeatures&,
-                     CefWindowInfo&, CefRefPtr<CefClient>&, CefBrowserSettings&,
-                     CefRefPtr<CefDictionaryValue>&, bool*) override {
-    // Login popups require a dedicated opener/source/lifecycle adapter.
-    return true;
+  bool OnBeforePopup(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int popup,
+                     const CefString& target, const CefString& name, CefLifeSpanHandler::WindowOpenDisposition,
+                     bool gesture, const CefPopupFeatures&, CefWindowInfo&, CefRefPtr<CefClient>& client,
+                     CefBrowserSettings&, CefRefPtr<CefDictionaryValue>&, bool* no_access) override {
+    if (!shell_ || shell_->Popup(browser, frame, popup, target, name, gesture, client)) return true;
+    *no_access = false;
+    return false;
+  }
+  void OnBeforePopupAborted(CefRefPtr<CefBrowser> browser, int popup) override {
+    if (shell_) shell_->PopupAborted(browser->GetIdentifier(), popup);
   }
 
   bool OnPreKeyEvent(CefRefPtr<CefBrowser> browser, const CefKeyEvent& event,
                      CefEventHandle, bool*) override {
-    // Browser zoom only. Game automation and synthetic input are not connected.
+    if (shell_ && shell_->GameKey(browser, event)) return true;
     if (event.type != KEYEVENT_RAWKEYDOWN || !(event.modifiers & EVENTFLAG_CONTROL_DOWN) ||
         (event.modifiers & (EVENTFLAG_ALT_DOWN | EVENTFLAG_COMMAND_DOWN))) return false;
     using starryfish::browser::Shortcut;
@@ -148,6 +187,8 @@ class BrowserClient final : public CefClient,
 
  private:
   CefRefPtr<starryfish::linux_host::DesktopShell> shell_;
+  const std::shared_ptr<starryfish::linux_host::CacheRouter> router_ =
+      std::make_shared<starryfish::linux_host::CacheRouter>();
   std::vector<CefRefPtr<CefBrowser>> browsers_;
   IMPLEMENT_REFCOUNTING(BrowserClient);
 };
@@ -156,7 +197,7 @@ class StarryFishApp final : public CefApp,
                             public CefBrowserProcessHandler {
  public:
   StarryFishApp() : client_(new BrowserClient) {}
-  void SetConfigPath(std::filesystem::path path) { config_ = std::move(path); }
+  void SetPaths(const starryfish::linux_host::Paths& paths) { paths_ = paths; }
 
   void OnBeforeCommandLineProcessing(const CefString& process_type,
                                      CefRefPtr<CefCommandLine> command_line) override {
@@ -181,18 +222,28 @@ class StarryFishApp final : public CefApp,
     const auto initial_url = command->HasSwitch("diagnostic-page")
         ? starryfish::linux_host::DiagnosticUrl(command->GetSwitchValue("diagnostic-page"))
         : (command->HasSwitch("smoke-test") ? "about:blank" : gbrowser::GbfHomeUrl());
-    client_->SetShell(starryfish::linux_host::CreateDesktopShell(client_, initial_url, config_));
+    client_->SetShell(starryfish::linux_host::CreateDesktopShell(
+        client_, initial_url, paths_.config, paths_.cache, client_->cache_router()));
   }
 
  private:
   CefRefPtr<BrowserClient> client_;
-  std::filesystem::path config_;
+  starryfish::linux_host::Paths paths_;
   IMPLEMENT_REFCOUNTING(StarryFishApp);
 };
 
 }  // namespace
 
 NO_STACK_PROTECTOR int main(int argc, char* argv[]) {
+  if (argc == 4 && std::string_view(argv[1]) == "--capture-mcp" &&
+      std::string_view(argv[2]) == "--browser-pid") {
+    pid_t pid = 0;
+    const std::string_view text(argv[3]);
+    const auto end = text.data() + text.size();
+    const auto parsed = std::from_chars(text.data(), end, pid);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || pid <= 0) return 2;
+    return starryfish::capture::RunCaptureMcp(pid);
+  }
   CefMainArgs main_args(argc, argv);
   CefRefPtr<StarryFishApp> app(new StarryFishApp);
   // Child processes must not prepare directories or compete for the profile lock.
@@ -224,7 +275,7 @@ NO_STACK_PROTECTOR int main(int argc, char* argv[]) {
       return value ? std::string(value) : std::string();
     });
     starryfish::linux_host::PreparePaths(paths);
-    app->SetConfigPath(paths.config);
+    app->SetPaths(paths);
     const starryfish::linux_host::ProfileLock profile_lock(paths.data);
     CefSettings settings;
     // Alloy style uses modern Chrome bootstrap and owns the browser chrome.

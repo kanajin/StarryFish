@@ -1,4 +1,5 @@
 #include "platform_paths.h"
+#include "page_preferences.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -21,6 +22,15 @@ template <typename F> void Reject(F function) {
 
 int main() {
   using namespace starryfish::linux_host;
+  for (unsigned i = 0; i < 32; ++i) {
+    const PagePreferences features{bool(i & 1), bool(i & 2), bool(i & 4), bool(i & 8), bool(i & 16)};
+    const auto bytes = features.Encode();
+    auto decoded = PagePreferences::Decode(bytes);
+    Check(decoded && decoded->Encode() == bytes);
+    Check(!PagePreferences::Decode(bytes + "trailing"));
+  }
+  Check(!PagePreferences::Decode("SF-LINUX-PAGES-1\n0012x\n"));
+  Check(!PagePreferences::Decode(""));
   namespace fs = std::filesystem;
   char temporary[] = "/tmp/starryfish-paths-XXXXXX";
   const char* created = mkdtemp(temporary);

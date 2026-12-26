@@ -1,5 +1,7 @@
 """Synthetic MCP stdio -> Unix socket -> shared session; never opens a browser/profile."""
 import json
+import os
+import tempfile
 from pathlib import Path
 import select
 import subprocess
@@ -130,4 +132,9 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    if sys.platform == 'linux':
+        with tempfile.TemporaryDirectory(prefix='starryfish-mcp-', dir='/tmp') as runtime:
+            os.environ['XDG_RUNTIME_DIR'] = runtime
+            main()
+    else:
+        main()

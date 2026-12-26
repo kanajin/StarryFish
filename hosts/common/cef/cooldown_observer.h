@@ -1,12 +1,27 @@
 #pragma once
+#ifdef __APPLE__
 #include "skill_cooldown.h"
+#else
+#include "skill_cooldown_model.h"
+#endif
 #include "capture_host.h"
 #include "include/cef_browser.h"
 #include "include/cef_devtools_message_observer.h"
 #include <functional>
 #include <map>
 #include <set>
-namespace starryfish::mac {
+namespace starryfish::cef {
+using capture::CaptureSession;
+using capture::CaptureBody;
+using capture::CaptureFrameFields;
+using capture::CaptureMetadata;
+using capture::CaptureSources;
+using capture::CaptureValue;
+#ifdef __APPLE__
+using mac::ParseCooldown;
+#else
+std::optional<gbrowser::cooldown::Snapshot> ParseCooldown(const std::string& body);
+#endif
 // One UI-thread Network owner, with independent CD and capture consumers.
 class CooldownObserver : public CefDevToolsMessageObserver {
  public:
@@ -74,3 +89,7 @@ class CooldownObserver : public CefDevToolsMessageObserver {
   IMPLEMENT_REFCOUNTING(CooldownObserver);
 };
 }
+
+#ifdef __APPLE__
+namespace starryfish::mac { using cef::CooldownObserver; }
+#endif

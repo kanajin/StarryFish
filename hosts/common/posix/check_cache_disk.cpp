@@ -8,14 +8,19 @@
 #include <iostream>
 #include <sys/stat.h>
 #include <unistd.h>
-using namespace starryfish::mac;
-namespace cache=starryfish::mac::cache;
+#ifdef __APPLE__
+#define SF_FIXTURE_PATH "/private/tmp"
+#else
+#define SF_FIXTURE_PATH "/tmp"
+#endif
+using namespace starryfish::posix;
+namespace cache=starryfish::posix::cache;
 namespace fs=std::filesystem;
 void Check(bool value,const char* message) {if(!value) throw std::runtime_error(message);}
 template<class F> void Rejected(F action) {bool rejected=false;try {action();} catch(...) {rejected=true;}Check(rejected,"unsafe cache operation accepted");}
 struct Temporary {
   fs::path path;
-  Temporary() {char name[]="/private/tmp/starryfish-cache-XXXXXX";const auto value=mkdtemp(name);Check(value,"temporary cache unavailable");path=value;}
+  Temporary() {char name[]=SF_FIXTURE_PATH "/starryfish-cache-XXXXXX";const auto value=mkdtemp(name);Check(value,"temporary cache unavailable");path=value;}
   ~Temporary() {fs::remove_all(path);} // Only this test's fresh generated root.
   std::shared_ptr<PrivateDirectory> Directory(const std::string& name) {return PrivateDirectory::CreateUnder(path,name);}
 };

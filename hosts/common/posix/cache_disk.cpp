@@ -1,6 +1,11 @@
 #include "cache_disk.h"
 #include "cache_record_model.h"
+#ifdef __APPLE__
 #include <CommonCrypto/CommonDigest.h>
+#else
+#include <openssl/sha.h>
+#include <cstdio>
+#endif
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -9,9 +14,23 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
-namespace starryfish::mac::cache {
+namespace starryfish::posix::cache {
 namespace {
 using namespace gbrowser::cache;
+timespec Modified(const struct stat& st) {
+#ifdef __APPLE__
+  return st.st_mtimespec;
+#else
+  return st.st_mtim;
+#endif
+}
+timespec Changed(const struct stat& st) {
+#ifdef __APPLE__
+  return st.st_ctimespec;
+#else
+  return st.st_ctim;
+#endif
+}
 void Require(bool value) {if(!value) throw StorageFailure();}
 struct File {
   int value;
@@ -51,13 +70,22 @@ uint64_t Now() {
 }
 std::string Digest(const std::string& bytes) {
   Require(bytes.size()<=gbrowser::cache::kBodyLimit+32768);
+#ifdef __APPLE__
   std::array<unsigned char,CC_SHA256_DIGEST_LENGTH> hash{};CC_SHA256(bytes.data(),static_cast<CC_LONG>(bytes.size()),hash.data());
+#else
+  std::array<unsigned char, SHA256_DIGEST_LENGTH> hash{};
+  Require(SHA256(reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size(), hash.data()) != nullptr);
+#endif
   const char* hex="0123456789abcdef";std::string result;
   for(auto value:hash) {result+=hex[value>>4];result+=hex[value&15];}return result;
 }
 DiskCache::DiskCache(std::shared_ptr<PrivateDirectory> root,uint64_t limit,uint64_t now):root_(std::move(root)),limit_(limit) {
   Require(root_ && limit_<=kDiskLimit);root_->Verify();
+#ifdef __APPLE__
   constexpr char marker[]="StarryFish macOS public static cache v1\n";
+#else
+  constexpr char marker[]="StarryFish Linux public static cache v1\n";
+#endif
   if(!root_->Read("owner")) {Require(root_->Empty());root_->CreateFile("owner",marker);}
   Require(root_->Read("owner")==marker);
   lock_=Open(*root_,"cache.lock",O_RDWR|O_CREAT);
@@ -67,9 +95,9 @@ DiskCache::DiskCache(std::shared_ptr<PrivateDirectory> root,uint64_t limit,uint6
       if(Name(name,".tmp")) {Delete(*root_,name);continue;}
       if(!Name(name,".sfc")) continue;
       File file(Open(*root_,name,O_RDONLY));const auto st=Checked(*root_,name,file.value);
-      Require(st.st_size>=0 && static_cast<uint64_t>(st.st_size)<=kBodyLimit+32768 && st.st_mtimespec.tv_sec>=0);
+      Require(st.st_size>=0 && static_cast<uint64_t>(st.st_size)<=kBodyLimit+32768 && Modified(st).tv_sec>=0);
       const auto size=static_cast<uint64_t>(st.st_size);
-      items_[name.substr(0,64)]={size,static_cast<uint64_t>(st.st_mtimespec.tv_sec),++generation_,static_cast<uint64_t>(st.st_dev),st.st_ino};stats_.bytes+=size;
+      items_[name.substr(0,64)]={size,static_cast<uint64_t>(Modified(st).tv_sec),++generation_,static_cast<uint64_t>(st.st_dev),st.st_ino};stats_.bytes+=size;
     }
     stats_.files=items_.size();PurgeIdle(now);Trim(0);stats_.available=true;
   } catch(...) {if(lock_>=0) close(lock_);lock_=-1;throw;}
@@ -115,8 +143,8 @@ std::optional<Entry> DiskCache::Lookup(const std::string& url,uint64_t now) {
           Require(count>=0);if(!count) break;Require(bytes.size()+count<=kBodyLimit+32768);bytes.append(buffer.data(),count);
         }
         const auto after=Checked(*root_,name,file.value);
-        Require(bytes.size()==found->second.size && after.st_size==before.st_size && after.st_mtimespec.tv_sec==before.st_mtimespec.tv_sec &&
-            after.st_mtimespec.tv_nsec==before.st_mtimespec.tv_nsec && after.st_ctimespec.tv_sec==before.st_ctimespec.tv_sec && after.st_ctimespec.tv_nsec==before.st_ctimespec.tv_nsec);
+        Require(bytes.size()==found->second.size && after.st_size==before.st_size && Modified(after).tv_sec==Modified(before).tv_sec &&
+            Modified(after).tv_nsec==Modified(before).tv_nsec && Changed(after).tv_sec==Changed(before).tv_sec && Changed(after).tv_nsec==Changed(before).tv_nsec);
         auto entry=gbrowser::cache::DecodeRecord(bytes,Digest);
         if(entry.url==url && !Idle(found->second.used,now) && !ReplayHeaders(entry,now).empty()) {Verify();entry.generation=found->second.generation;return entry;}
       } else Require(errno==ENOENT);
@@ -146,7 +174,12 @@ void DiskCache::Store(const Entry& entry,uint64_t now) {
     size_t offset=0;
     while(offset<bytes.size()) {const auto count=write(file.value,bytes.data()+offset,bytes.size()-offset);if(count<0 && errno==EINTR) continue;Require(count>0);offset+=count;}
     Stamp(file.value,now);Require(!fsync(file.value));const auto st=Checked(*root_,pending,file.value);
-    Require(!renameatx_np(root_->fd(),pending.c_str(),root_->fd(),destination.c_str(),RENAME_EXCL));published=true;
+#ifdef __APPLE__
+    Require(!renameatx_np(root_->fd(),pending.c_str(),root_->fd(),destination.c_str(),RENAME_EXCL));
+#else
+    Require(!renameat2(root_->fd(),pending.c_str(),root_->fd(),destination.c_str(),RENAME_NOREPLACE));
+#endif
+    published=true;
     Checked(*root_,destination,file.value);Require(!fsync(root_->fd()));Verify();
     items_[key]={bytes.size(),now,++generation_,static_cast<uint64_t>(st.st_dev),st.st_ino};stats_.bytes+=bytes.size();stats_.files=items_.size();++stats_.writes;
   } catch(...) {

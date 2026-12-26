@@ -3,7 +3,7 @@
 #include "include/cef_resource_request_handler.h"
 #include <atomic>
 #include <map>
-namespace starryfish::mac::cache {
+namespace starryfish::posix::cache {
 // UI changes authority; IO and resource threads only read these values.
 struct View {std::atomic<uint64_t> epoch{1};std::atomic<bool> allowed{false};};
 struct Token {uint64_t view=0,network=0,cache=0;};

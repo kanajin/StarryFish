@@ -362,8 +362,7 @@ def prepare_user_scripts(output):
 
 def generate_scripts():
     scripts = {name: APP / 'src' / filename for name, filename in PAGE_SCRIPTS.items()}
-    scripts.update({'kPanePointerScript': ROOT / 'src/pane_pointer.js',
-                    'kCharacterShortcutScript': ROOT / 'src/character_shortcuts.js'})
+    scripts['kPanePointerScript'] = ROOT / 'src/pane_pointer.js'
     header = '#pragma once\n'
     for name, path in scripts.items():
         text = path.read_text(encoding='utf-8')

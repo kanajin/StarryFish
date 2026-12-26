@@ -3,9 +3,11 @@
 #include "game_navigation.h"
 #include "gbf_policy.h"
 #include "bookmark_contract.h"
+#include "character_shortcuts_contract.h"
 #include "helper_target_contract.h"
 #include "login_resume_contract.h"
 #include "pane_geometry_contract.h"
+#include "dual_pane_model.h"
 #include "proxy_contract.h"
 #include "skill_overlay_contract.h"
 #include "skill_cooldown_model.h"
@@ -18,9 +20,33 @@ int main() {
   try {
     using namespace starryfish::browser;
     gbrowser::checks::BookmarkContract();
+    gbrowser::checks::CharacterShortcutsContract();
     gbrowser::checks::HelperTargetContract();
     gbrowser::checks::LoginResumeContract();
     gbrowser::checks::PaneGeometryContract();
+    {
+      using namespace gbrowser::panes;
+      Anchor anchor;
+      const gbrowser::panes::Rect screen{0, 0, 1920, 1080}, single{50, 20, 850, 820};
+      const auto open = anchor.Open(single, screen, 796, 80);
+      Check(open && open->to.x == 0 && open->to.width == 1572);
+      Check(!anchor.Open(single, {0, 0, 1500, 1080}, 796, 80));
+      anchor.Save(*open, screen);
+      const auto split = SplitGame({0, 0, open->to.width - 54, 740}, 796, 80);
+      Check(split.primary.width == 796 && split.secondary.width == 716 && split.clipped == 80);
+      Check(SameBounds(anchor.Close(open->to, screen, 716).to, single));
+      anchor.Invalidate();
+      Check(anchor.Close(open->to, screen, 716).to.x == 722);
+      DualTransition<ResizePlan> gate;
+      Check(gate.Begin(*open) && !gate.Begin(*open) && !gate.CanCreate(true));
+      const auto serial = gate.generation();
+      Check(!gate.Commit(serial, [&](const auto&) { gate.Cancel(); return true; }));
+      Check(!gate.Commit(serial, [](const auto&) { return true; }));
+      Check(gate.Begin(*open) && gate.Commit(gate.generation(), [&](const auto&) {
+        return !gate.CanCreate(true) && !gate.Begin(*open);
+      }));
+      Check(gate.CanCreate(true));
+    }
     gbrowser::checks::ProxyContract();
     gbrowser::checks::SkillOverlayContract();
     const gbrowser::icon_tabs::Layout full(300, 32, 8), overlap(60, 32, 8);

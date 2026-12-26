@@ -25,6 +25,13 @@ def shared_files(root=REPO):
         if not re.fullmatch(r'(app/src|hosts/common)/[a-z0-9_]+\.cpp', name):
             raise ValueError('Unexpected portable source path')
         paths.add(root / name)
+    # The Linux host embeds only approved page scripts, while the other two
+    # hosts register the fixed extension. Hash the same package inputs for all.
+    paths.update(root / 'app/src' / name for name in (
+        'game_ui.js', 'game_role.js', 'character_shortcuts.js', 'login_channel_visible.js', 'proxy_presets.config'))
+    paths.update((root / 'app/src/scripts').glob('*'))
+    paths.update((root / 'app/src/bundled_assets').glob('*'))
+    paths.update(root / 'app/tools' / name for name in ('bookmark_config.py', 'user_script_package.py'))
     # Include headers conservatively, including the contract tests. Headers
     # are hashed here, not force-included in the native library.
     for name in ('app/src', 'app/checks', 'hosts/common'):
@@ -43,3 +50,11 @@ def shared_inputs(root=REPO):
 def identity(root=REPO):
     data = json.dumps(shared_inputs(root), sort_keys=True, separators=(',', ':')).encode('ascii')
     return {'version': version(root), 'shared_sha256': hashlib.sha256(data).hexdigest()}
+
+def cef_files(root=REPO):
+    """Sources used only by the two CEF hosts, independent of SDK version."""
+    for directory in ('cef', 'posix'):
+        for path in sorted((root / 'hosts/common' / directory).iterdir()):
+            if path.is_symlink() or not path.is_file() or path.resolve() != path:
+                raise ValueError('Unexpected CEF input: ' + path.name)
+            yield path

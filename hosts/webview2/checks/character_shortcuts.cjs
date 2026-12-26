@@ -1,6 +1,6 @@
  'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const script=fs.readFileSync(require('node:path').join(__dirname,'../src/character_shortcuts.js'),'utf8');
+const script=fs.readFileSync(require('node:path').join(__dirname,'../../../app/src/character_shortcuts.js'),'utf8');
 const url='https://game.granbluefantasy.jp/#raid_multi/123';
 const bit=i=>1<<i, number=i=>(i<=4?bit(i-1):0)|(i<=3?bit(i+11):bit(i+16));
 function fixture(){

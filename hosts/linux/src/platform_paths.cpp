@@ -1,4 +1,6 @@
 #include "platform_paths.h"
+#include "cache_directory.h"
+#include <dirent.h>
 
 #include <cerrno>
 #include <array>
@@ -193,6 +195,92 @@ void AtomicWrite(const std::filesystem::path& directory,
     unlinkat(parent.get(), temporary.c_str(), 0);
     throw;
   }
+}
+
+CacheDirectory::CacheDirectory(const std::filesystem::path& path) : path_(path) {
+  Descriptor dir(OpenDirectory(path_, false));
+  CheckPrivateDirectory(dir.get());
+  fd_ = dir.release();
+}
+CacheDirectory::~CacheDirectory() { close(fd_); }
+
+namespace {
+void CheckLeaf(const std::string& name) {
+  Require(!name.empty() && name != "." && name != ".." && name.find('/') == name.npos &&
+          name.find('\0') == name.npos, "Invalid cache file name");
+}
+}
+std::shared_ptr<CacheDirectory> CacheDirectory::CreateUnder(const std::filesystem::path& parent,
+                                                            const std::string& name) {
+  CheckLeaf(name);
+  Descriptor dir(OpenDirectory(parent, false));
+  CheckPrivateDirectory(dir.get());
+  Require(mkdirat(dir.get(), name.c_str(), 0700) == 0 || errno == EEXIST, "Cache directory unavailable");
+  auto root = std::make_shared<CacheDirectory>(parent / name);
+  struct stat held{}, named{};
+  Require(!fstat(root->fd(), &held) && !fstatat(dir.get(), name.c_str(), &named, AT_SYMLINK_NOFOLLOW) &&
+          held.st_dev == named.st_dev && held.st_ino == named.st_ino, "Cache directory replaced");
+  return root;
+}
+void CacheDirectory::Verify() const {
+  Descriptor current(OpenDirectory(path_, false));
+  CheckPrivateDirectory(fd_);
+  struct stat held{}, named{};
+  Require(!fstat(current.get(), &named) && !fstat(fd_, &held) && named.st_dev == held.st_dev &&
+          named.st_ino == held.st_ino, "Cache directory changed");
+}
+std::vector<std::string> CacheDirectory::Entries() const {
+  Verify();
+  Descriptor input(openat(fd_, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+  auto* stream = fdopendir(input.get());
+  Require(stream != nullptr, "Cannot enumerate cache");
+  input.release();
+  struct Close { DIR* value; ~Close() { closedir(value); } } close_dir{stream};
+  std::vector<std::string> result;
+  for (;;) {
+    errno = 0;
+    auto* entry = readdir(stream);
+    if (!entry) { Require(!errno, "Cannot enumerate cache"); break; }
+    const std::string name = entry->d_name;
+    if (name == "." || name == "..") continue;
+    Require(result.size() < 240000, "Cache entry limit");
+    result.push_back(name);
+  }
+  Verify();
+  return result;
+}
+std::optional<std::string> CacheDirectory::Read(const std::string& name) const {
+  Verify();
+  CheckLeaf(name);
+  const int opened = openat(fd_, name.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+  if (opened < 0 && errno == ENOENT) return std::nullopt;
+  Descriptor file(opened);
+  CheckRegularFile(file.get());
+  std::string bytes;
+  std::array<char, 4096> data;
+  while (true) {
+    const auto count = read(file.get(), data.data(), data.size());
+    if (count < 0 && errno == EINTR) continue;
+    Require(count >= 0 && bytes.size() + count <= 65536, "Invalid cache marker");
+    if (!count) break;
+    bytes.append(data.data(), count);
+  }
+  Verify();
+  return bytes;
+}
+void CacheDirectory::CreateFile(const std::string& name, const std::string& bytes) const {
+  Verify();
+  CheckLeaf(name);
+  Descriptor file(openat(fd_, name.c_str(), O_WRONLY | O_EXCL | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600));
+  CheckRegularFile(file.get());
+  for (size_t offset = 0; offset < bytes.size();) {
+    const auto count = write(file.get(), bytes.data() + offset, bytes.size() - offset);
+    if (count < 0 && errno == EINTR) continue;
+    Require(count > 0, "Cannot create cache marker");
+    offset += count;
+  }
+  Require(!fsync(file.get()) && !fsync(fd_), "Cannot flush cache marker");
+  Verify();
 }
 
 }  // namespace starryfish::linux_host

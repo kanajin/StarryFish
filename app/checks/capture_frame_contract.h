@@ -22,10 +22,12 @@ template<class Extract> void CaptureFrameContract(Extract extract) {
     check(extract(malformed,true).find("unrecognized_frame")!=std::string::npos);
   check(extract(std::string(1024*1024+1,'x'),true).find("body_limit")!=std::string::npos);
   std::string fields="{\"skill_cd\":[";
-  for(int i=0;i<65;++i) fields+=(i?",5":"5");fields+="]}";
+  for(int i=0;i<65;++i) fields+=(i?",5":"5");
+  fields+="]}";
   result=extract(fields,true);count(result,64);check(result.find("\"truncated\":true")!=result.npos);
   std::string array="[";
-  for(int i=0;i<4100;++i) array+=(i?",0":"0");array+="]";
+  for(int i=0;i<4100;++i) array+=(i?",0":"0");
+  array+="]";
   check(extract(array,true).find("\"truncated\":true")!=std::string::npos);
   std::string deep=R"({"skill_cd":5})";for(int i=0;i<34;++i) deep="["+deep+"]";
   check(extract(deep,true).find("\"truncated\":true")!=std::string::npos);

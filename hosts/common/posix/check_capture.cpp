@@ -7,11 +7,11 @@
 #include <unistd.h>
 namespace {
 void HostContract() {
-  starryfish::mac::CaptureSession session(8192,2048);
+  starryfish::capture::CaptureSession session(8192,2048);
   const auto started=session.Call("gbf_capture_start","{}");
   const auto id=session.Active();
   const auto args="{\"capture_id\":\""+id+"\"}";
-  const auto check=[](bool value){if(!value) throw std::runtime_error("mac capture JSON mismatch");};
+  const auto check=[](bool value){if(!value) throw std::runtime_error("host capture JSON mismatch");};
   check(!id.empty() && started.find("\"observer_state\"")!=std::string::npos);
   for(const auto& bad:{"[]","{", "{\"duration_seconds\":true}"}) {
     bool rejected=false;try {session.Call("gbf_capture_start",bad);} catch(const std::exception&) {rejected=true;}
@@ -33,15 +33,15 @@ void HostContract() {
 }
 }
 int main(int argc,char** argv) {
-  if(argc==3 && std::string(argv[1])=="--capture-mcp") return starryfish::mac::RunCaptureMcp(std::stoi(argv[2]));
+  if(argc==3 && std::string(argv[1])=="--capture-mcp") return starryfish::capture::RunCaptureMcp(std::stoi(argv[2]));
   if(argc==2 && std::string(argv[1])=="--fixture-server") {
-    starryfish::mac::CaptureSession session;
+    starryfish::capture::CaptureSession session;
     std::string previous;
-    starryfish::mac::CaptureServer server([&](const std::string& request) {
-      auto response=starryfish::mac::CaptureCommand(session,request);const auto active=session.Active();
+    starryfish::posix::CaptureServer server([&](const std::string& request) {
+      auto response=starryfish::capture::CaptureCommand(session,request);const auto active=session.Active();
       if(!active.empty() && active!=previous) {
         previous=active;
-        session.Add(active,7,"fixture","response","{\"body\":"+starryfish::mac::CaptureBody(R"({"damage":42,"token":"hidden"})","application/json")+"}");
+        session.Add(active,7,"fixture","response","{\"body\":"+starryfish::capture::CaptureBody(R"({"damage":42,"token":"hidden"})","application/json")+"}");
       }
       return response;
     });
@@ -50,10 +50,10 @@ int main(int argc,char** argv) {
   if(argc!=1) return 2;
   try {
     gbrowser::checks::CaptureContract();HostContract();
-    gbrowser::checks::CaptureRedactionContract(starryfish::mac::CaptureBody,starryfish::mac::CaptureHeaders);
-    gbrowser::checks::CaptureSourcesContract(starryfish::mac::CaptureSources);
-    gbrowser::checks::CaptureFrameContract(starryfish::mac::CaptureFrameFields);
-    std::cout<<"PASS shared capture session, body/header/URL redaction and mac JSON adapter\n";return 0;
+    gbrowser::checks::CaptureRedactionContract(starryfish::capture::CaptureBody,starryfish::capture::CaptureHeaders);
+    gbrowser::checks::CaptureSourcesContract(starryfish::capture::CaptureSources);
+    gbrowser::checks::CaptureFrameContract(starryfish::capture::CaptureFrameFields);
+    std::cout<<"PASS shared capture session, body/header/URL redaction and host JSON adapter\n";return 0;
   }
   catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

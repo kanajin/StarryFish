@@ -7,7 +7,8 @@
 #include <csignal>
 #include <stdexcept>
 #include <unistd.h>
-namespace starryfish::mac {
+namespace starryfish::capture {
+using posix::CaptureRequest;
 namespace {
 NSString* String(const std::string& value) {
   auto result=[[[NSString alloc] initWithBytes:value.data() length:value.size() encoding:NSUTF8StringEncoding] autorelease];
@@ -36,7 +37,7 @@ struct JsonTraits {
   using Value=id;
   static Value Object() {return [NSMutableDictionary dictionary];}
   static Value Array() {return [NSMutableArray array];}
-  static Value String(const std::string& value) {return starryfish::mac::String(value);}
+  static Value String(const std::string& value) {return starryfish::capture::String(value);}
   static Value Number(double value) {return @(value);}
   static Value Bool(bool value) {return @(value);}
   static Value Parse(const std::string& text) {

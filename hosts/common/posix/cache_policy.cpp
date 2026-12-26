@@ -1,7 +1,11 @@
 #include "cache_policy.h"
 #include <ctime>
+#ifdef __APPLE__
 #include <xlocale.h>
-namespace starryfish::mac {
+#else
+#include <locale.h>
+#endif
+namespace starryfish::posix {
 std::optional<uint64_t> ParseHttpDate(const std::string& text) {
   if (text.size() != 29) return {};
   std::tm parsed{};

@@ -10,7 +10,7 @@
 #include "include/wrapper/cef_closure_task.h"
 #include <algorithm>
 #include <cstring>
-namespace starryfish::mac::cache {
+namespace starryfish::posix::cache {
 namespace {
 CefRefPtr<CefTask> Closure(std::function<void()> work) {
   return CefCreateClosureTask(base::BindOnce([](std::function<void()> task){task();},std::move(work)));

@@ -1,6 +1,6 @@
 #include "cache_worker.h"
 #include <chrono>
-namespace starryfish::mac::cache {
+namespace starryfish::posix::cache {
 namespace {
 constexpr size_t kQueueBytes=32*1024*1024;
 size_t Bytes(const Entry& entry) {return entry.body.size()+entry.headers.size()+entry.url.size();}

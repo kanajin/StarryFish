@@ -2,9 +2,9 @@
 
 目标为 **CachyOS x86_64、KDE Plasma Wayland 桌面、XWayland**。CEF Views + Alloy style 保留 StarryFish 自定义外观；现代 CEF 使用 Chrome bootstrap。Linux 与 Windows WebView2 为独立宿主，不直接链接带 Win32 依赖的 app/ 目标。
 
-**当前是移植基线，不是日用版本。** 已在 CachyOS 完成首次 Linux 编译、原生隔离检查和文件身份核验，并运行了全新 XDG 目录中的空白页、GPU 与沙箱诊断。资料锁和正常退出已观察，Chromium 报告 namespace/seccomp 沙箱及硬件加速；中文输入和页面缩放已有用户确认，KDE 系统缩放切换仍待验证。已继续实现双布局蓝色外壳、主题记忆、固定首标签与普通标签、地址导航和基础菜单，并用合成网页检查生命周期。双窗、完整消息桥、代理、助手、网页适配、游戏快捷键、MCP、资料迁移和安装仍未交付。完整范围与证据边界见 [移植计划](PORTING_PLAN.md)。
+**当前为移植实验。** 本次集成的双窗、登录弹窗、书签、汉化、下载、代理、快捷键、CD 条、MCP 与静态缓存都需要在 CachyOS 重新构建、联调和验收。中文输入、缩放、GPU、沙箱与基础外壳的旧桌面记录只适用于原 Linux 基线。详见[分项进度](PORTING_PLAN.md)和[三端共享开发](../common/README.md)。
 
-**三端集成分支** 已接入[共享核心](../common/README.md)。下方已有的桌面观察属于较早的 Linux 基线。验证集成代码时，请使用含三端改动的同一个提交，在 `hosts/linux` 运行 doctor 和后续命令。旧的独立 linux 分支不含本次集成。
+从含三端改动的同一提交验证。旧的独立 linux 分支不含本次集成。
 
 ## 在 CachyOS 接续
 
@@ -20,7 +20,7 @@ python -B build.py test --portable
 
 doctor 不下载、不安装、不启动浏览器、不读取用户资料。它报告架构、构建工具、会话、X11 显示、GPU 设备存在性和 pkg-config 依赖；沙箱、GPU 实际渲染、缩放及输入始终需要运行验证。Windows 上返回非零是正常的平台不满足，不代表 Linux 已测试失败。
 
-构建需要 Python 3.10+、CMake 3.21+、Ninja、C/C++20 编译器及 CEF 所需的 Linux 系统开发库。KDE 会话须提供 DISPLAY、XWayland 和有效的 XDG_RUNTIME_DIR。XTest、OpenSSL、Secret Service 是后续输入/资料功能所需能力，当前不会因它们缺失而伪造成功或自动安装。
+构建需要 Python 3.10+、CMake 3.21+、Ninja、C/C++20 编译器及 CEF 所需的 Linux 系统开发库。KDE 会话须提供 DISPLAY、XWayland 和有效的 XDG_RUNTIME_DIR。新增依赖为 X11、XTest（libxtst）、OpenSSL Crypto 和 nlohmann_json 3.11+ 开发文件。Node.js 用于脚本隔离测试。Secret Service 属于后续资料迁移范围。构建工具不会安装系统依赖。
 
 本次主机未安装系统 CMake，已将官方 CMake 4.4.4 放在忽略的 `.deps/toolchain` 中；使用它的现有 checkout 可先执行：
 
@@ -50,7 +50,9 @@ lock 只接受完整版本，核对官方索引中的平台、stable 渠道、st
 ### 构建与检查
 
 ```sh
+python -B build.py test --models
 python -B build.py fetch
+python -B build.py test --headers
 python -B build.py build
 python -B build.py test
 python -B build.py verify
@@ -59,10 +61,26 @@ python -B build.py verify
 - fetch 校验锁定 SHA-256，限制展开量，拒绝路径穿越、重复成员、链接和设备；不覆盖已有不匹配依赖。
 - build 只在普通用户的 Linux x86_64 环境执行，使用 CMake/Ninja、Release 和 sandbox。检查构建前后源码及依赖身份，输出 .build/out/StarryFish 与 .build/build-receipt.json。
 - test --portable 是 Python 离线夹具检查，可在 Windows 运行；不等于 Linux C++ 或浏览器验收。
+- test --models 使用 Linux C++20 和合成目录验证私有 IPC、代理、脱敏、技能冷却、缓存与后台队列，不链接 CEF。
+- test --headers 对锁定的 CEF SDK 做 C++ 类型和语法检查，不链接宿主或运行浏览器。两项离线检查均不能替代下方的 CachyOS 实机步骤。
 - 完整 test 先做可移植检查，再核对 Linux 收据并运行 CTest 的独立临时目录测试，不启动浏览器或触及现有资料。
 - verify 对比源码、锁文件、展开依赖和输出文件；源码或文档变动后必须重建。
 
 .deps/、.build/ 为本地保留内容，不提交。测试目录只清理本次测试自己创建的夹具，失败的历史产物与用户资料不作自动清理对象。
+
+## 已接线的功能及限制
+
+- 在固定游戏页加载后切换双窗。空间不够时保留单窗，缩小窗口后再试。单次同步只改变副窗页面。菜单支持收窄副窗菜单、隐藏 Moba 栏、加载画面、书签和汉化。书签与汉化仅嵌入审查过的页面部分，不授予扩展权限或跨域特权。
+- 代理提供系统、直连、acgpower 本地 PAC 与固定 ShimakazeGo。用户可在私有配置目录（通常为 ~/.config/StarryFish）放置权限 0600 的 zeroomega-options.json，再从菜单手动读取。只读取明确提供的配置文件，不查找其他浏览器资料。示例仅为无认证本地代理。
+
+  ```json
+  {"+local":{"name":"local","profileType":"FixedProfile","fallbackProxy":{"scheme":"socks5","host":"127.0.0.1","port":1080}}}
+  ```
+
+  只支持单个 fallbackProxy、有限的主机绕过列表和 http://127.0.0.1:端口/路径 的 PacProfile。不要放入密码、令牌或完整浏览器备份。带认证、内嵌脚本、自动切换规则或未知情景的输入整体拒绝。配置回读无法证明实际流量已通过代理。未确认的写入或已变更的导入项会使下次启动停留空白页，需在菜单重新选择。
+- 公开 GBF 静态缓存只在已核对的直连模式下运行，位置为 XDG_CACHE_HOME/StarryFish/PublicStatic-v1。功能菜单提供启停、命中计数与清空入口。代理切换、导航、清理和关闭会使旧的回调失效。浏览器自有缓存独立管理。
+- 游戏快捷键首次默认关闭。菜单按通用、角色、技能、药水分组，提供总开关、单项开关、改键、清除和恢复默认。改键时按退格取消。原生动作要求当前游戏视图有焦点，鼠标在本应用窗口内，前台 X11 窗口及目标位置通过核对。XWayland 的遮挡、焦点、缩放和实际点击仍需实机检查。技能 CD 条单独开关，关闭不会停止已启动的 MCP 观察。
+- 网络观察默认不录制。在功能菜单查看 PID，独立 stdio 入口为 `.build/out/StarryFish --capture-mcp --browser-pid PID`，通过同用户 XDG_RUNTIME_DIR/StarryFish 下的私有 Unix socket 连接。仅使用明确指定的浏览器进程。协议和容量限制见[网络观察说明](../../docs/NETWORK_CAPTURE.md)。本次只做合成记录测试。
 
 ## 首次桌面检查
 
@@ -79,7 +97,7 @@ XDG_RUNTIME_DIR="$sf_check_runtime" \
   .build/out/StarryFish --smoke-test
 ```
 
---smoke-test 只改变初始页面为 about:blank，不是断网模式，也不承诺 Chromium 没有背景网络活动。宿主强制 X11 后端并禁用系统自动扩展加载。只额外接受互斥的 `--diagnostic-page=input|gpu|sandbox`，拒绝其他主进程开关及位置参数。正常入口会打开 GBF My Page，但当前不建议用它登录真实账号。
+--smoke-test 只改变初始页面为 about:blank，不是断网模式，也不承诺 Chromium 没有背景网络活动。宿主强制 X11 后端并禁用系统自动扩展加载。浏览器进程只额外接受互斥的 `--diagnostic-page=input|gpu|sandbox`，拒绝其他主进程开关及位置参数。正常入口会打开 GBF My Page，但当前不建议用它登录真实账号。
 
 可使用下列显式桌面检查入口。它先验证构建收据，每次新建私有 XDG 目录，在 `.build/smoke-*` 保留构建身份、启动记录、仅本次进程树的沙箱状态、退出结果和日志。不会读取已有资料，不会强杀或自动清理。完成后正常关闭对应窗口；Ctrl+C 只中断检查器，浏览器与证据保留。
 

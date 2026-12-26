@@ -10,7 +10,8 @@
 | [Windows 支持库](../app/CMakeLists.txt) | Windows 专用宏和系统库，与可移植目标分开 |
 | [安装器](../hosts/webview2/setup/) | 安装、更新、组件重载和卸载 |
 | [双窗状态](../hosts/webview2/src/dual_transition.h) | 单次外框调整、创建门禁和取消处理 |
-| [快捷键状态](../hosts/webview2/src/character_shortcuts.h) 与 [页面探测](../hosts/webview2/src/character_shortcuts.js) | 输入队列、动作状态与目标定位 |
+| [CEF 适配器](../hosts/common/cef/) 与 [POSIX 后端](../hosts/common/posix/) | macOS 与 Linux 共用登录、下载提示、页面测量、网络观察、抓取通信、缓存与隔离检查 |
+| [快捷键状态](../app/src/game_shortcuts.h) 与 [页面探测](../app/src/character_shortcuts.js) | 输入队列、动作状态与目标定位 |
 | [资料归档](../hosts/webview2/src/profile_transfer.cpp) 与 [浏览器存储恢复](../hosts/webview2/src/profile_transfer_browser.cpp) | 加密、配置过滤和恢复回读 |
 | [网络观察](../hosts/webview2/src/network_capture.cpp) 与 [MCP](../hosts/webview2/src/capture_mcp.cpp) | 网络记录、内存留存与本机读取接口 |
 | [宿主检查](../hosts/webview2/checks/) | 功能与生命周期的隔离检查 |

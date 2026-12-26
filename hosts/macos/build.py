@@ -311,6 +311,7 @@ def source_inputs():
                        and not any(part.startswith('.') or part == '__pycache__' for part in p.relative_to(HOST).parts)
                        and p.suffix != '.pyc')
     sources.extend(desktop.shared_files())
+    sources.extend(desktop.cef_files())
     sources.extend([APP_ICON, ROOT / 'app/src/profile_name.cpp', ROOT / 'tools/fetch_dependencies.py',
                     ROOT / 'assets/starryfish.png', ROOT / 'app/tools/component_package.py',
                     ROOT / 'app/tools/bookmark_config.py'])

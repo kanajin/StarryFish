@@ -5,6 +5,8 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -189,7 +191,8 @@ class BuildChecks(unittest.TestCase):
         build_dir = self.root / ".build"
         build_dir.mkdir()
         value = self.lock()
-        receipt = {"schema": 1, "platform": "linux-x86_64", "desktop": build.desktop.identity(), "sources": {"a": "one"},
+        scripts = build.generate_scripts(build_dir)
+        receipt = {"schema": 1, "platform": "linux-x86_64", "page_scripts": scripts, "desktop": build.desktop.identity(), "sources": {"a": "one"},
                    "cef": value, "outputs": {"StarryFish": "one"}}
         build.atomic_json(build_dir / "build-receipt.json", receipt)
         with mock.patch.object(build, "linux_only"), mock.patch.object(build, "dependency"), \
@@ -206,6 +209,29 @@ class BuildChecks(unittest.TestCase):
             build.atomic_json(build_dir / "build-receipt.json", changed)
             with self.assertRaises(ValueError):
                 build.verify(build_dir, value)
+
+    def test_only_reviewed_page_scripts_are_embedded(self):
+        assets = build.page_scripts()
+        self.assertEqual(set(assets), {"kGameUiScript", "kGameRoleScript", "kLoginChannelVisibleScript",
+                                       "kBookmarks", "kTranslation", "kCharacterShortcutScript"})
+        for name in ("kBookmarks", "kTranslation"):
+            self.assertIn("window !== window.top", assets[name])
+            self.assertIn("location.origin", assets[name])
+            self.assertNotIn("/*BODY*/", assets[name])
+            self.assertNotIn("chrome.runtime.", assets[name])
+            self.assertNotIn("gbrowser-translation-v1", assets[name])
+        self.assertIn("seedBookmarks", assets["kBookmarks"])
+        self.assertIn("gbrowser-bookmark-middle-", assets["kBookmarks"])
+        self.assertIn("BLHXFY", assets["kTranslation"])
+        first = build.generate_scripts(self.root)
+        self.assertEqual(first, build.generate_scripts(self.root))
+
+    @unittest.skipUnless(shutil.which("node"), "Node required for JavaScript VM checks")
+    def test_page_guards_and_javascript_syntax(self):
+        wrapper = (build.ROOT / "src/page_feature.js").read_text(encoding="utf-8")
+        data = {"scripts": build.page_scripts(), "wrapper": wrapper}
+        subprocess.run(["node", str(build.ROOT / "checks/page_features.cjs")],
+                       input=json.dumps(data).encode("ascii"), check=True, timeout=30)
 
     def test_portable_library_and_product_version_are_inputs(self):
         manifest = build.source_manifest()

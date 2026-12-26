@@ -3,7 +3,7 @@
 #include <memory>
 #include <string>
 #include <sys/types.h>
-namespace starryfish::mac {
+namespace starryfish::posix {
 class CaptureServer {
  public:
   using Handler=std::function<std::string(const std::string&)>;
@@ -17,3 +17,10 @@ class CaptureServer {
 };
 std::string CaptureRequest(pid_t browser,const std::string& message);
 }
+
+#ifdef __APPLE__
+namespace starryfish::mac {
+using posix::CaptureServer;
+using posix::CaptureRequest;
+}
+#endif

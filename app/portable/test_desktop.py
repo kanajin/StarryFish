@@ -41,6 +41,7 @@ class DesktopInputs(unittest.TestCase):
         before = desktop.identity()
         self.assertEqual(before, desktop.identity(self.root))
         for filename in ('VERSION', 'app/src/loading_display.js', 'app/portable/loading_script.h.in',
+                         'app/src/scripts/script_groups.json', 'app/src/game_ui.js',
                          'app/src/gbf_policy.cpp', 'app/src/game_navigation.h', 'hosts/common/browser_policy.cpp',
                          'app/checks/desktop.cpp'):
             path = self.root / filename
@@ -64,10 +65,24 @@ class DesktopInputs(unittest.TestCase):
             target.write_bytes(source.read_bytes())
             digest = hashlib.sha256(source.read_bytes()).hexdigest()
             inputs['macos']['source_inputs'][name] = digest
-            inputs['windows']['inputs'][name if name.startswith('app/tools/') else 'project/' + name] = digest
+            inputs['windows']['inputs']['project/' + name] = digest
+        for source in desktop.cef_files():
+            name = source.relative_to(desktop.REPO).as_posix()
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(source.read_bytes())
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            inputs['macos']['source_inputs'][name] = digest
+            inputs['linux']['sources']['shared/' + name.removeprefix('hosts/common/')] = digest
         for entry in inputs.values():
             entry['desktop'] = identity.copy()
         self.assertEqual(build.compare(inputs, self.root), identity)
+        for host, field, key in (('linux', 'sources', 'shared/cef/login_client.cpp'),
+                                 ('macos', 'source_inputs', 'hosts/common/posix/capture_transport.cpp')):
+            original = inputs[host][field].pop(key)
+            with self.assertRaisesRegex(ValueError, host):
+                build.compare(inputs, self.root)
+            inputs[host][field][key] = original
         for host, entry in inputs.items():
             for bad in (None, {'desktop': identity}, {**entry, 'desktop': {**identity, 'version': '9.9.9'}},
                         {**entry, 'desktop': {**identity, 'shared_sha256': '0' * 64}}):

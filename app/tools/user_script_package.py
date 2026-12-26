@@ -22,6 +22,7 @@ PAGE_SCRIPTS = {
     'kProxyProfilesScript': 'proxy_profiles.js',
     'kProxyMenuScript': 'proxy_menu.js',
     'kGameRoleScript': 'game_role.js',
+    'kCharacterShortcutScript': 'character_shortcuts.js',
     'kGameUiScript': 'game_ui.js',
     'kTargetScript': 'target_binding.js',
     'kArcarumBindingScript': 'arcarum_binding.js',

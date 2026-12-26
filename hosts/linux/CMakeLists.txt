@@ -33,7 +33,23 @@ add_subdirectory(../../app/portable policy)
 set_target_properties(SharedPolicyChecks PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${STARRYFISH_OUTPUT_DIR}/checks")
 
-add_executable(starryfish-linux src/main.cpp src/platform_paths.cpp src/diagnostics.cpp src/desktop_shell.cpp)
+find_package(nlohmann_json 3.11 REQUIRED)
+find_package(Threads REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(XTEST REQUIRED IMPORTED_TARGET xtst)
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+add_library(linux_models STATIC src/capture_host.cpp src/proxy_options.cpp src/platform_paths.cpp
+  ../common/posix/capture_transport.cpp ../common/posix/cache_disk.cpp
+  ../common/posix/cache_worker.cpp ../common/posix/cache_policy.cpp)
+target_include_directories(linux_models PUBLIC src ../common/posix)
+target_link_libraries(linux_models PUBLIC starryfish_policy nlohmann_json::nlohmann_json Threads::Threads OpenSSL::Crypto)
+target_compile_features(linux_models PUBLIC cxx_std_20)
+target_compile_options(linux_models PRIVATE -Wall -Wextra -Werror)
+add_executable(starryfish-linux src/window_pointer.cpp src/cooldown_strip.cpp
+  src/main.cpp src/diagnostics.cpp src/desktop_shell.cpp)
+include(../common/cef/features.cmake)
+starryfish_cef_features(starryfish-linux)
+target_include_directories(starryfish-linux PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/.build/generated")
 SET_EXECUTABLE_TARGET_PROPERTIES(starryfish-linux)
 add_dependencies(starryfish-linux libcef_dll_wrapper)
 target_compile_features(starryfish-linux PRIVATE cxx_std_20)
@@ -41,7 +57,7 @@ target_compile_features(starryfish-linux PRIVATE cxx_std_20)
 # catches failures at main() and needs exceptions in this target only.
 target_compile_options(starryfish-linux PRIVATE -Wall -Wextra -Werror -fexceptions)
 target_compile_definitions(starryfish-linux PRIVATE CEF_USE_SANDBOX)
-target_link_libraries(starryfish-linux PRIVATE starryfish_policy libcef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS})
+target_link_libraries(starryfish-linux PRIVATE starryfish_policy linux_models PkgConfig::XTEST libcef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS})
 
 # Keep the CEF shared libraries beside the executable and resolve them through
 # $ORIGIN. Keep the helper as an ordinary file; no privileged build steps.
@@ -68,3 +84,24 @@ target_include_directories(LinuxPlatformChecks PRIVATE src)
 target_compile_features(LinuxPlatformChecks PRIVATE cxx_std_17)
 target_compile_options(LinuxPlatformChecks PRIVATE -Wall -Wextra -Werror)
 add_test(NAME LinuxPlatformChecks COMMAND LinuxPlatformChecks)
+
+add_executable(LinuxCaptureChecks checks/capture.cpp)
+set_target_properties(LinuxCaptureChecks PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${STARRYFISH_OUTPUT_DIR}/checks")
+target_include_directories(LinuxCaptureChecks PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/.build/generated")
+target_link_libraries(LinuxCaptureChecks PRIVATE linux_models)
+add_test(NAME LinuxCaptureChecks COMMAND LinuxCaptureChecks)
+
+foreach(name IN ITEMS cache_disk cache_worker cache_policy)
+  add_executable(check_${name} ../common/posix/check_${name}.cpp)
+  target_link_libraries(check_${name} PRIVATE linux_models)
+  set_target_properties(check_${name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${STARRYFISH_OUTPUT_DIR}/checks")
+  add_test(NAME check_${name} COMMAND check_${name})
+endforeach()
+
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+add_executable(PosixCaptureChecks ../common/posix/check_capture.cpp)
+target_link_libraries(PosixCaptureChecks PRIVATE linux_models)
+set_target_properties(PosixCaptureChecks PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${STARRYFISH_OUTPUT_DIR}/checks")
+add_test(NAME shared-capture COMMAND PosixCaptureChecks)
+add_test(NAME shared-mcp COMMAND "${Python3_EXECUTABLE}" -B
+  "${CMAKE_CURRENT_SOURCE_DIR}/../common/posix/check_capture_mcp.py" "$<TARGET_FILE:PosixCaptureChecks>")

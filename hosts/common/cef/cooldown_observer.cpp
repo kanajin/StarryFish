@@ -4,7 +4,7 @@
 #include <vector>
 #include "include/cef_parser.h"
 #include "include/wrapper/cef_helpers.h"
-namespace starryfish::mac {
+namespace starryfish::cef {
 namespace {
 using Dict=CefRefPtr<CefDictionaryValue>;
 Dict Object(const void* data,size_t size) {
@@ -175,7 +175,8 @@ void CooldownObserver::Dispatch(const std::string& target,const std::string& eve
     if(attached.empty() || attached.size()>256 || targets_.count(attached)) return;
     if(!Eligible() || !gbrowser::capture::CapturableChildTarget(type,Text(info,"url")) || targets_.size()>=32) {
       auto params=CefDictionaryValue::Create();params->SetString("sessionId",attached);Method(target,"Target.detachFromTarget",params);
-      if(targets_.size()>=32) Error(target,"child_target_capacity");return;
+      if(targets_.size()>=32) Error(target,"child_target_capacity");
+      return;
     }
     targets_.emplace(attached,Target{target,false});Enable(attached);return;
   }
@@ -199,7 +200,8 @@ void CooldownObserver::Event(const std::string& target,const std::string& event,
     if(excluded_.count(id) || gbrowser::capture::ExcludeSource(document,url,game,sources)) {
       if(excluded_.size()>=4096) {
         auto record=CefDictionaryValue::Create();record->SetString("reason","source_filter_capacity");Emit("","observer_error",record);
-        if(capture_) capture_->Stop();Reset();
+        if(capture_) capture_->Stop();
+        Reset();
       }
       else if(excluded_.insert(id).second && capture_) capture_->Filtered(capture_id_);
       pending_.erase(id);return;
@@ -269,7 +271,8 @@ void CooldownObserver::Event(const std::string& target,const std::string& event,
     auto error=Text(args,"errorText");
     if(error.size()>80 || error.rfind("net::ERR_",0)!=0 || error.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_:")!=error.npos) error="runtime_request_failed";
     record->SetString("error",error);record->SetBool("body_unavailable",true);record->SetString("reason","request_failed");
-    if(request.skill) Deliver(request,{});Emit(id,"request_end",record);return;
+    if(request.skill) Deliver(request,{});
+    Emit(id,"request_end",record);return;
   }
   record->SetString("terminal","completed");record->SetDouble("elapsed_ms",(Number(args,"timestamp",request.started)-request.started)*1000);Emit(id,"request_end",record);
   const bool skill=request.skill && listening_ && request.epoch==state_.epoch();

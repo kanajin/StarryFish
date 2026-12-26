@@ -22,6 +22,8 @@ ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[1]
 sys.path.insert(0, str(REPO / 'app/portable'))
 import desktop
+sys.path.insert(0, str(REPO / "app/tools"))
+from user_script_package import ASSET_HASHES, PAGE_SCRIPTS, assemble
 CDN = "https://cef-builds.spotifycdn.com/"
 INDEX = CDN + "index.json"
 MAX_ARCHIVE = 3 * 1024**3
@@ -211,6 +213,100 @@ def dependency(lock, deps, fetch=False):
     return destination
 
 
+def page_scripts():
+    """Only pinned, non-privileged page assets. No extension runtime or network bridge."""
+    src = REPO / "app/src"
+    raw = {name: (src / "bundled_assets" / name).read_bytes() for name in ASSET_HASHES}
+    adapters = {path.name: path.read_bytes() for path in (src / "scripts").iterdir()}
+    members = assemble(raw, adapters, static_registration=True)
+    groups = json.loads(members["script_groups.json"])
+    result = {name: (src / PAGE_SCRIPTS[name]).read_text(encoding="utf-8")
+              for name in ("kGameUiScript", "kGameRoleScript", "kLoginChannelVisibleScript", "kCharacterShortcutScript")}
+    # Deliberately do not include GM, extension workers or isolated bridges.
+    # Page fetches retain normal Chromium CORS and profile permissions.
+    for feature, group_id, symbol, allowed in (
+        ("bookmarks", "starryfish-bookmarks", "kBookmarks",
+         ["bookmark_seed.js", "bookmark_context.js", "gbf-bookmark.js"]),
+        ("translation", "starryfish-translation", "kTranslation", ["gbf-translation.js"]),
+    ):
+        selected = [g for g in groups[feature] if g["id"] == group_id and g["world"] == "MAIN"]
+        when = "document_end" if feature == "translation" else "document_start"
+        require(len(selected) == 1 and selected[0]["js"] == allowed and selected[0]["runAt"] == when,
+                "Unreviewed Linux page adapter or timing")
+        body = "\n;\n".join(members[name].decode("utf-8") for name in selected[0]["js"])
+        wrapper = (ROOT / "src/page_feature.js").read_text(encoding="utf-8")
+        require(wrapper.count("/*BODY*/") == 1, "Invalid page adapter")
+        result[symbol] = wrapper.replace("/*FEATURE*/", json.dumps(feature)).replace("/*BODY*/", body)
+    return result
+
+
+def proxy_presets():
+    options = json.loads((REPO / "app/src/proxy_presets.config").read_text(encoding="utf-8"))
+    # Keep the fixed server distinct from the unsupported AutoProxy rule list.
+    return json.dumps({key: options[key] for key in ("+acgpower", "+ShimakazeGo")}, sort_keys=True)
+
+
+def generate_scripts(build_dir):
+    directory = build_dir / "generated"
+    require(not directory.is_symlink(), "Linked generated directory")
+    directory.mkdir(parents=True, exist_ok=True)
+    output = directory / "embedded_scripts.h"
+    require(not output.is_symlink(), "Linked embedded scripts")
+    lines = ["#pragma once"]
+    for name, source in {**page_scripts(), "kProxyPresets": proxy_presets()}.items():
+        require(')sfpage"' not in source and '\0' not in source, "Page script delimiter mismatch")
+        lines.append('inline constexpr char ' + name + '[] = R"sfpage(' + source + ')sfpage";')
+    data = ("\n".join(lines) + "\n").encode("utf-8")
+    if not output.is_file() or output.read_bytes() != data:
+        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as stream:
+            stream.write(data)
+        os.replace(stream.name, output)
+    return hashlib.sha256(data).hexdigest()
+
+
+def model_checks(build_dir):
+    """Offline fixtures for POSIX transport and platform-neutral session models."""
+    linux_only()
+    out = build_dir / "offline"
+    out.mkdir(parents=True, exist_ok=True)
+    generate_scripts(build_dir)
+    shared = ROOT.parent / "common/posix"
+    includes = [ROOT / "src", shared, REPO / "app/src", build_dir / "generated"]
+    flags = [os.environ.get("CXX", "c++"), "-std=c++20", "-pthread", "-Wall", "-Wextra", "-Werror",
+             *["-I" + str(path) for path in includes]]
+    objects = []
+    for source in (ROOT / "src/platform_paths.cpp", ROOT / "src/capture_host.cpp", ROOT / "src/proxy_options.cpp",
+                   REPO / "app/src/proxy_preference_model.cpp", REPO / "app/src/capture_session.cpp",
+                   REPO / "app/src/static_cache_policy.cpp", shared / "capture_transport.cpp",
+                   shared / "cache_policy.cpp", shared / "cache_worker.cpp", shared / "cache_disk.cpp"):
+        target = out / (source.stem + ".o")
+        run([*flags, "-c", str(source), "-o", str(target)])
+        objects.append(str(target))
+    for check in [ROOT / "checks/platform_paths.cpp", ROOT / "checks/capture.cpp", *sorted(shared.glob("check_*.cpp"))]:
+        target = out / ("test_" + check.stem)
+        run([*flags, str(check), *objects, "-lcrypto", "-o", str(target)])
+        run([str(target)])
+    run([sys.executable, "-B", str(shared / "check_capture_mcp.py"), str(out / "test_check_capture")])
+    print("PASS offline Linux model checks only; no CEF runtime")
+
+
+def syntax_checks(cef, build_dir):
+    """Type check without linking or running CEF. Native acceptance stays separate."""
+    before = source_manifest()
+    scripts = generate_scripts(build_dir)
+    common = ROOT.parent / "common"
+    includes = [common, common / "cef", common / "posix", REPO / "app/src", ROOT / "src", build_dir / "generated"]
+    for source in (sorted((ROOT / "src").glob("*.cpp")) + sorted((common / "cef").glob("*.cpp")) +
+                   sorted((common / "posix").glob("*.cpp"))):
+        print("Checking", source.name, flush=True)
+        run([os.environ.get("CXX", "c++"), "-std=c++20", "-fsyntax-only", "-Wall", "-Wextra",
+             "-Werror", "-Wno-unused-parameter", "-DCEF_USE_SANDBOX", "-DNDEBUG",
+             "-isystem", str(cef), *["-I" + str(path) for path in includes], str(source)])
+    require(before == source_manifest() and digest(build_dir / "generated/embedded_scripts.h") == scripts,
+            "Sources changed during header checks")
+    print("PASS Linux CEF syntax only; native build and runtime pending")
+
+
 def source_manifest(root=ROOT):
     result = {}
     require(Path(root).is_dir() and not Path(root).is_symlink(), "Missing or linked source root")
@@ -261,6 +357,8 @@ def verify(build_dir, lock):
     require(receipt["schema"] == 1 and receipt["platform"] == "linux-x86_64", "Wrong build receipt")
     require(receipt.get("desktop") == desktop.identity(), "Shared desktop identity changed; rebuild required")
     require(receipt["sources"] == source_manifest(), "Host sources changed; rebuild required")
+    require(receipt.get("page_scripts") == digest(build_dir / "generated/embedded_scripts.h"),
+            "Embedded scripts changed; rebuild required")
     require(receipt["cef"] == lock, "CEF lock changed; rebuild required")
     dependency(lock, ROOT / ".deps")
     require(receipt["outputs"] == output_files(build_dir), "Build output mismatch")
@@ -282,7 +380,7 @@ def doctor():
         report["root_user"] = os.geteuid() == 0
         report["packages"] = {}
         if tools["pkg-config"]:
-            for package in ("gtk+-3.0", "x11", "xtst", "openssl", "libsecret-1"):
+            for package in ("gtk+-3.0", "x11", "xtst", "openssl", "nlohmann_json", "libsecret-1"):
                 completed = subprocess.run(["pkg-config", "--modversion", package], capture_output=True, text=True)
                 report["packages"][package] = completed.stdout.strip() if completed.returncode == 0 else "missing"
     try:
@@ -323,10 +421,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("doctor", "lock", "fetch", "build", "test", "verify"))
     parser.add_argument("--version", help="Exact stable CEF version, only with lock")
+    parser.add_argument("--models", action="store_true", help="Linux test only: offline C++ fixtures without CEF")
+    parser.add_argument("--headers", action="store_true", help="Linux test only: syntax check against pinned headers")
     parser.add_argument("--portable", action="store_true", help="Only Python build-tool checks (test only)")
     args = parser.parse_args(argv)
     require(not args.version or args.command == "lock", "--version is only valid with lock")
     require(not args.portable or args.command == "test", "--portable is only valid with test")
+    require(not args.models or (args.command == "test" and not args.portable and not args.headers), "--models requires test only")
+    require(not args.headers or (args.command == "test" and not args.portable), "--headers requires test without --portable")
     if args.command == "doctor":
         return doctor()
     if args.command == "lock":
@@ -336,28 +438,36 @@ def main(argv=None):
     if args.command == "test":
         suite = unittest.defaultTestLoader.discover(str(ROOT / "checks"), pattern="test_*.py")
         require(unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful(), "Build-tool checks failed")
+        if args.models:
+            model_checks(ROOT / ".build")
+            return 0
         if args.portable:
             print("PASS portable build-tool checks ONLY; Linux native/runtime acceptance remains pending")
             return 0
     preflight()
     lock = read_lock(ROOT / "cef.lock.json")
     deps, build_dir = ROOT / ".deps", ROOT / ".build"
+    if args.headers:
+        syntax_checks(dependency(lock, deps), build_dir)
+        return 0
     if args.command == "fetch":
         dependency(lock, deps, fetch=True)
         print("PASS pinned CEF archive and extracted file identities")
     elif args.command == "build":
         cef = dependency(lock, deps)
         before = source_manifest()
+        scripts = generate_scripts(build_dir)
         run(["cmake", "-S", ROOT, "-B", build_dir / "native", "-G", "Ninja",
              "-DCMAKE_BUILD_TYPE=Release", "-DUSE_SANDBOX=ON", f"-DCEF_ROOT={cef}",
              f"-DSTARRYFISH_OUTPUT_DIR={build_dir / 'out'}",
              f"-DSTARRYFISH_INPUT_FINGERPRINT={fingerprint(before)}"])
         run(["cmake", "--build", build_dir / "native", "--parallel", str(min(os.cpu_count() or 2, 8))])
-        require(before == source_manifest(), "Source changed during build; no valid receipt")
+        require(before == source_manifest() and digest(build_dir / "generated/embedded_scripts.h") == scripts,
+                "Source changed during build; no valid receipt")
         dependency(lock, deps)
         atomic_json(build_dir / "build-receipt.json", {
             "schema": 1, "platform": "linux-x86_64", "sources": before,
-            "fingerprint": fingerprint(before), "cef": lock, "desktop": desktop.identity(),
+            "page_scripts": scripts, "fingerprint": fingerprint(before), "cef": lock, "desktop": desktop.identity(),
             "outputs": output_files(build_dir), "runtime_acceptance": "pending"})
         print("PASS build identity recorded; browser runtime has not been tested")
     elif args.command == "verify":

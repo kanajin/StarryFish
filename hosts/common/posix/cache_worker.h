@@ -5,7 +5,7 @@
 #include <functional>
 #include <mutex>
 #include <thread>
-namespace starryfish::mac::cache {
+namespace starryfish::posix::cache {
 struct WorkerStats : Stats {bool initialized=false;};
 struct Result {uint64_t id=0;std::optional<Entry> entry;WorkerStats stats;bool cleared=false,stored=false;};
 // notify runs on the disk thread; the host posts a task to drain Take().

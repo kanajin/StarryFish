@@ -5,6 +5,7 @@
 #include "proxy_controller.h"
 #include "helper_document.h"
 #include "login_client.h"
+#include "download_prompt.h"
 #include "login_resume_model.h"
 #include "helper_download.h"
 #include "browser_identity.h"
@@ -16,7 +17,7 @@
 #include "game_navigation.h"
 #include "browser_policy.h"
 #include "bookmark_navigation_model.h"
-#include "pane_geometry.h"
+#include "dual_pane_model.h"
 #include "data_cleanup.h"
 #include "embedded_scripts.h"
 #include "cooldown_observer.h"
@@ -101,6 +102,10 @@ enum ProfileItemState : NSInteger { AvailableProfile, CurrentProfile, RetiredPro
 @end
 
 namespace starryfish::mac {
+using cef::GameUi;
+using cef::LoginCallbacks;
+using cef::LoginChannelProbe;
+using cef::LoginClient;
 namespace {
 enum Command { Back=1, Forward, Reload, Address, NewTab, CloseTab, NextTab, PreviousTab,
   Quit, Profiles, ProxySettings, Theme, Layout, ZoomIn, ZoomOut, ZoomReset, Find, FindNext, FindPrevious, ProxyMenu, DualGame, CopyPrimary, HideLoading, SkillCooldown, CaptureInfo, CaptureStop, CaptureClear, CacheToggle, CacheInfo, CacheClear, HideMoba, HideSecondaryMenu, Downloads, InstallHelpers, TarouHelper, ArcarumHelper, DownloadHelpers, RestoreHelpers, CleanupData, ResumeDataCleanup, CancelDataCleanup, Releases };
@@ -162,12 +167,7 @@ std::string ExtensionOrigin(const std::string& path) {
   return "chrome-extension://"+id;
 }
 bool DownloadsUrl(const std::string& url) {return url.size()<=8192 && url.substr(0,url.find_first_of("?#"))==kDownloadsUrl;}
-bool PrepareDownloadPrompt(CefRefPtr<CefRequestContext> preferences) {
-  const auto prompts=[&]{auto v=preferences->GetPreference("download.prompt_for_download");return v && v->GetType()==VTYPE_BOOL && v->GetBool();};
-  if(prompts()) return true;
-  auto enabled=CefValue::Create();enabled->SetBool(true);CefString error;
-  return preferences->SetPreference("download.prompt_for_download",enabled,error) && prompts();
-}
+using cef::PrepareDownloadPrompt;
 class Shell;
 bool ConfirmLeave(Shell*,bool,CefRefPtr<CefJSDialogCallback>);
 Shell* active = nullptr;
@@ -918,15 +918,15 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
   CefRect GetInitialBounds(CefRefPtr<CefWindow>) override { return CefRect(80,80,width_,height_); }
   CefRefPtr<CefWindow> ParentWindow() { return window_; }
   void TabWindowCreated(int id,CefRefPtr<CefWindow> window) { tabs_.at(id).window=window; }
-  int MenuCut(int width) const {return dual_ && hide_secondary_menu_?std::clamp(secondary_menu_width_,0,std::max(0,width-160)):0;}
+  int MenuCut(int width) const {return dual_ && hide_secondary_menu_?gbrowser::panes::MenuCut(width,secondary_menu_width_):0;}
   CefRect GameBounds(bool secondary) const {
     if(!contents_) return {};
     auto area=contents_->GetBoundsInScreen();area.width=std::max(0,area.width-DockedHelperWidth());
     if(!dual_) return secondary?CefRect():area;
-    const int gap=std::min(6,area.width);
-    const int width=gbrowser::panes::FitGameWidth(game_width_?game_width_:area.width,std::max(0,area.width-gap),2,hide_secondary_menu_?secondary_menu_width_:0,160);
-    const int cut=MenuCut(width);
-    return CefRect(area.x+(secondary?0:width-cut+gap),area.y,secondary?width-cut:width,area.height);
+    const auto panes=gbrowser::panes::SplitGame({area.x,area.y,area.width,area.height},game_width_,
+        hide_secondary_menu_?secondary_menu_width_:0);
+    const auto& r=secondary?panes.secondary:panes.primary;
+    return CefRect(r.x,r.y,r.width,r.height);
   }
   void PositionTabs() {
     if(!window_ || !contents_) return;
@@ -2541,7 +2541,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
   void ToggleDual() {
     if(!window_ || window_->IsMaximized() || window_->IsFullscreen()) { if(!options_.smoke) Alert(@"请先还原窗口，再切换双窗。");return; }
     const auto old=window_->GetBoundsInScreen(),area=GameBounds(false),left=GameBounds(true),work=window_->GetDisplay()->GetWorkArea();
-    const int change=dual_?-(left.width+6):area.width-(hide_secondary_menu_?std::clamp(secondary_menu_width_,0,std::max(0,area.width-160)):0)+6;
+    const int change=dual_?-(left.width+6):area.width-(hide_secondary_menu_?gbrowser::panes::MenuCut(area.width,secondary_menu_width_):0)+6;
     const auto place=gbrowser::panes::PrimaryAnchoredResize({old.x,old.y,old.width,old.height},change,change,
         {work.x,work.y,work.width,work.height},640);
     if(!place) { if(!options_.smoke) Alert(@"当前屏幕工作区宽度不足，请先缩小窗口再切换双窗。");return; }

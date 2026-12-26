@@ -6,14 +6,19 @@
 #include <map>
 #include <sys/stat.h>
 #include <unistd.h>
-using namespace starryfish::mac;
-namespace cache=starryfish::mac::cache;
+#ifdef __APPLE__
+#define SF_FIXTURE_PATH "/private/tmp"
+#else
+#define SF_FIXTURE_PATH "/tmp"
+#endif
+using namespace starryfish::posix;
+namespace cache=starryfish::posix::cache;
 namespace fs=std::filesystem;
 using Clock=std::chrono::steady_clock;
 void Check(bool value,const char* message) {if(!value) throw std::runtime_error(message);}
 struct Temporary {
   fs::path path;
-  Temporary() {char name[]="/private/tmp/starryfish-cache-worker-XXXXXX";const auto value=mkdtemp(name);Check(value,"worker temporary directory");path=value;}
+  Temporary() {char name[]=SF_FIXTURE_PATH "/starryfish-cache-worker-XXXXXX";const auto value=mkdtemp(name);Check(value,"worker temporary directory");path=value;}
   ~Temporary() {fs::remove_all(path);} // Only this fixture's newly generated root.
   auto Directory(const std::string& name) {return PrivateDirectory::CreateUnder(path,name);}
 };
@@ -74,14 +79,16 @@ int main() {
     Wake wake;Hold hold;cache::Worker worker(temp.Directory("count"),[&]{hold.Enter();wake.Notify();});Replies replies{worker,wake,{}};Release release{hold};hold.Wait();
     bool accepted=true;for(uint64_t id=1;id<=32;++id) accepted=worker.Lookup(id,entry.url)&&accepted;
     const bool rejected=!worker.Lookup(33,entry.url);hold.Release();Check(accepted && rejected,"outstanding request budget");
-    for(uint64_t id=1;id<=32;++id) Check(!replies.Get(id).entry,"empty bounded cache hit");replies.Stop();
+    for(uint64_t id=1;id<=32;++id) Check(!replies.Get(id).entry,"empty bounded cache hit");
+    replies.Stop();
   }
   auto large=entry;large.expected_length=gbrowser::cache::kBodyLimit-4096;large.body.assign(large.expected_length,'x');
   {
     Wake wake;Hold hold;cache::Worker worker(temp.Directory("bytes"),[&]{hold.Enter();wake.Notify();},0);Replies replies{worker,wake,{}};Release release{hold};hold.Wait();
     bool accepted=true;for(uint64_t id=1;id<=4;++id) accepted=worker.Store(id,large)&&accepted;
     const bool rejected=!worker.Store(5,large);hold.Release();Check(accepted && rejected,"queued byte budget");
-    for(uint64_t id=1;id<=4;++id) Check(!replies.Get(id).stored,"zero quota wrote data");replies.Stop();
+    for(uint64_t id=1;id<=4;++id) Check(!replies.Get(id).stored,"zero quota wrote data");
+    replies.Stop();
   }
   {
     Wake wake;cache::Worker worker(temp.Directory("results"),[&]{wake.Notify();});Replies replies{worker,wake,{}};

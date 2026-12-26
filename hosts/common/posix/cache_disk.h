@@ -1,8 +1,22 @@
 #pragma once
+#ifdef __APPLE__
 #include "local_store.h"
+namespace starryfish::posix {
+using mac::PrivateDirectory;
+using mac::StorageFailure;
+}
+#else
+#include "cache_directory.h"
+namespace starryfish::posix {
+using PrivateDirectory = linux_host::CacheDirectory;
+struct StorageFailure : std::runtime_error {
+  StorageFailure() : std::runtime_error("Static cache operation failed") {}
+};
+}
+#endif
 #include "static_cache_policy.h"
 #include <map>
-namespace starryfish::mac::cache {
+namespace starryfish::posix::cache {
 using gbrowser::cache::Entry;
 struct Stats {uint64_t misses=0,writes=0,bytes=0,files=0,errors=0;bool available=false;};
 uint64_t Now();
@@ -32,3 +46,7 @@ class DiskCache {
   int lock_=-1;
 };
 }
+
+#ifdef __APPLE__
+namespace starryfish::mac { namespace cache = starryfish::posix::cache; }
+#endif

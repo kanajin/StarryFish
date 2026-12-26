@@ -2,7 +2,7 @@
 #include "include/cef_browser.h"
 #include "include/cef_devtools_message_observer.h"
 #include <functional>
-namespace starryfish::mac {
+namespace starryfish::cef {
 // UI-thread observer of bounded public geometry, with no page-to-native bridge.
 class GameUi : public CefDevToolsMessageObserver {
  public:

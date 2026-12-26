@@ -57,6 +57,7 @@ jobs:
       - name: Check shared page adapters in an isolated VM
         run: |
           node hosts/webview2/checks/loading_display.cjs
+          node hosts/webview2/checks/character_shortcuts.cjs
           node hosts/webview2/checks/scripts.js
           node hosts/webview2/checks/login_resume.cjs
           node hosts/webview2/checks/proxy_profiles.cjs
@@ -66,6 +67,35 @@ jobs:
       - name: Check macOS build inputs without an app bundle
         if: runner.os == 'macOS'
         run: python -B hosts/macos/checks/build_inputs.py
+
+  linux-host:
+    # No desktop session, elevation, CEF launch or release work on this runner.
+    needs: shared
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check prerequisites
+        run: |
+          python3 -B hosts/linux/build.py doctor
+          node --version
+          pkg-config --exists x11 openssl
+      - name: Read JSON headers from the distribution package in a temporary directory
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir -p lists/partial
+          apt-get -o Dir::State::lists="$PWD/lists" -o Dir::Cache="$PWD" update
+          apt-get -o Dir::State::lists="$PWD/lists" download nlohmann-json3-dev libxtst-dev libxi-dev libxfixes-dev
+          for file in *.deb; do dpkg-deb --extract "$file" headers; done
+          echo "CPLUS_INCLUDE_PATH=$PWD/headers/usr/include" >> "$GITHUB_ENV"
+      - name: Exercise synthetic XDG, socket, proxy and cache checks
+        run: python3 -B hosts/linux/build.py test --models
+      - name: Type-check Linux adapters against the pinned CEF SDK
+        run: |
+          python3 -B hosts/linux/build.py fetch
+          python3 -B hosts/linux/build.py test --headers
 
   windows-host:
     # Main already builds this host. Catch adapter breakage before merging too.
@@ -85,3 +115,6 @@ jobs:
         working-directory: hosts/webview2
       - run: py -3.12 -B build.py verify
         working-directory: hosts/webview2
+
+      - name: Compare verified Windows inputs with Linux and macOS source inventories
+        run: py -3.12 -B app/portable/build.py audit --windows hosts/webview2/.build/build-receipt.json

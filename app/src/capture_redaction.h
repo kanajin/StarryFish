@@ -16,8 +16,12 @@ inline bool Sensitive(const std::string& name) {
 }
 inline std::string DecodeName(const std::string& value) {
   std::string decoded;
-  auto hex = [](char ch) -> int { if (ch >= '0' && ch <= '9') return ch - '0';
-    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10; if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10; return -1; };
+  auto hex = [](char ch) -> int {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    return -1;
+  };
   for (size_t index = 0; index < value.size(); ++index) {
     if (value[index] == '%' && index + 2 < value.size() && hex(value[index + 1]) >= 0 && hex(value[index + 2]) >= 0) {
       decoded += static_cast<char>(hex(value[index + 1]) * 16 + hex(value[index + 2])); index += 2;

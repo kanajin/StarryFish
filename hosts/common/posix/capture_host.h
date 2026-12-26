@@ -2,7 +2,7 @@
 #include "capture_session.h"
 #include "capture_json_model.h"
 #include <sys/types.h>
-namespace starryfish::mac {
+namespace starryfish::capture {
 std::string CaptureBody(const std::string& bytes,const std::string& mime,bool base64=false);
 std::string CaptureFrameFields(const std::string& bytes,bool text_frame=true);
 std::string CaptureHeaders(const std::string& json,bool& redacted);
@@ -27,3 +27,17 @@ class CaptureSession {
 std::string CaptureCommand(CaptureSession&,const std::string& command);
 int RunCaptureMcp(pid_t browser);
 }
+
+#ifdef __APPLE__
+namespace starryfish::mac {
+using capture::CaptureBody;
+using capture::CaptureFrameFields;
+using capture::CaptureHeaders;
+using capture::CaptureMetadata;
+using capture::CaptureValue;
+using capture::CaptureSources;
+using capture::CaptureSession;
+using capture::CaptureCommand;
+using capture::RunCaptureMcp;
+}
+#endif

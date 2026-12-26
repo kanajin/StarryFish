@@ -2,7 +2,7 @@
 #include "embedded_scripts.h"
 #include "include/cef_parser.h"
 #include <chrono>
-namespace starryfish::mac {
+namespace starryfish::cef {
 namespace {
 uint64_t Now(){return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();}
 bool Source(const std::string& url){return url.rfind("https://game.granbluefantasy.jp/",0)==0;}
@@ -25,7 +25,8 @@ void GameUi::Poll(){
   pending_=browser_->GetHost()->ExecuteDevToolsMethod(0,"Runtime.evaluate",p);
 }
 void GameUi::OnDevToolsMethodResult(CefRefPtr<CefBrowser> browser,int id,bool success,const void* data,size_t size){
-  if(!pending_ || id!=pending_) return;pending_=0;
+  if(!pending_ || id!=pending_) return;
+  pending_=0;
   if(!browser_ || !browser_->IsSame(browser) || !success || !data || size>2048) return;
   const auto frame=browser_->GetMainFrame();
   if(!frame || frame->GetIdentifier()!=frame_ || frame->GetURL()!=url_ || !Source(url_)) return;

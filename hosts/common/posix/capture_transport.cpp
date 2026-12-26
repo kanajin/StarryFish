@@ -1,5 +1,6 @@
 #include "capture_transport.h"
 #include <array>
+#include <cstdlib>
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
@@ -12,7 +13,7 @@
 #include <sys/un.h>
 #include <thread>
 #include <unistd.h>
-namespace starryfish::mac {
+namespace starryfish::posix {
 namespace {
 constexpr size_t kMessageLimit=12*1024*1024;
 struct Fd {
@@ -40,7 +41,12 @@ bool Transfer(int fd,void* data,size_t size,bool write,int stop,Deadline deadlin
   auto* bytes=static_cast<unsigned char*>(data);
   while(size) {
     if(!Wait(fd,write?POLLOUT:POLLIN,stop,deadline)) return false;
-    const auto count=write?send(fd,bytes,size,0):recv(fd,bytes,size,0);
+#ifdef __linux__
+    const int flags = MSG_NOSIGNAL;
+#else
+    const int flags = 0;
+#endif
+    const auto count=write?send(fd,bytes,size,flags):recv(fd,bytes,size,0);
     if(count<0 && (errno==EINTR || errno==EAGAIN || errno==EWOULDBLOCK)) continue;
     if(count<=0) return false;
     bytes+=count;size-=static_cast<size_t>(count);
@@ -62,7 +68,18 @@ bool Receive(int fd,std::string& message,size_t maximum,int stop,Deadline deadli
   if(!size || size>maximum) return false;
   message.assign(size,'\0');return Transfer(fd,message.data(),size,false,stop,deadline);
 }
-std::string Directory() {return "/private/tmp/starryfish-capture-"+std::to_string(geteuid());}
+std::string Directory() {
+#ifdef __linux__
+  const auto* root = std::getenv("XDG_RUNTIME_DIR");
+  struct stat status{};
+  if (!root || root[0] != '/' || lstat(root, &status) != 0 || !S_ISDIR(status.st_mode) ||
+      status.st_uid != geteuid() || (status.st_mode & 0777) != 0700 || geteuid() == 0)
+    throw std::runtime_error("capture_runtime_directory_unavailable");
+  return std::string(root) + "/StarryFish";
+#else
+  return "/private/tmp/starryfish-capture-"+std::to_string(geteuid());
+#endif
+}
 std::string Filename(pid_t pid) {
   if(pid<=0) throw std::runtime_error("invalid_browser_pid");
   return "browser-"+std::to_string(pid)+".sock";
@@ -70,10 +87,10 @@ std::string Filename(pid_t pid) {
 struct Endpoint {
   Fd directory;
   struct stat identity{};
+  const std::string path = Directory();
   std::string name;
   sockaddr_un address{};
   Endpoint(pid_t pid,bool create):name(Filename(pid)) {
-    const auto path=Directory();
     if(create && mkdir(path.c_str(),0700)!=0 && errno!=EEXIST) throw std::runtime_error("capture_directory_create_failed");
     directory.value=open(path.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(!create && directory.value<0 && errno==ENOENT) throw std::runtime_error("browser_capture_endpoint_unavailable");
@@ -82,12 +99,15 @@ struct Endpoint {
       throw std::runtime_error("capture_directory_identity_failed");
     const auto socket=path+"/"+name;
     if(socket.size()>=sizeof(address.sun_path)) throw std::runtime_error("capture_endpoint_path_too_long");
-    address.sun_family=AF_UNIX;address.sun_len=sizeof(address);
+    address.sun_family=AF_UNIX;
+#ifdef __APPLE__
+    address.sun_len=sizeof(address);
+#endif
     std::memcpy(address.sun_path,socket.c_str(),socket.size()+1);
   }
   bool SameDirectory() const {
     struct stat value{};
-    return lstat(Directory().c_str(),&value)==0 && S_ISDIR(value.st_mode) && value.st_dev==identity.st_dev &&
+    return lstat(path.c_str(),&value)==0 && S_ISDIR(value.st_mode) && value.st_dev==identity.st_dev &&
         value.st_ino==identity.st_ino && value.st_uid==geteuid() && (value.st_mode&0777)==0700;
   }
   bool Socket(struct stat& value) const {
@@ -96,14 +116,25 @@ struct Endpoint {
   }
 };
 bool Configure(int fd) {
-  const int yes=1;const auto flags=fcntl(fd,F_GETFL,0);
+#ifdef __APPLE__
+  const int yes=1;
+  if (setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof(yes))!=0) return false;
+#endif
+  const auto flags=fcntl(fd,F_GETFL,0);
   return fd>=0 && flags>=0 && fcntl(fd,F_SETFL,flags|O_NONBLOCK)==0 &&
-      fcntl(fd,F_SETFD,FD_CLOEXEC)==0 && setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof(yes))==0;
+      fcntl(fd,F_SETFD,FD_CLOEXEC)==0;
 }
 bool Peer(int fd,pid_t expected=0) {
+#ifdef __linux__
+  struct ucred credentials{};
+  socklen_t length=sizeof(credentials);
+  return getsockopt(fd,SOL_SOCKET,SO_PEERCRED,&credentials,&length)==0 && length==sizeof(credentials) &&
+      credentials.uid==geteuid() && credentials.pid>0 && (!expected || credentials.pid==expected);
+#else
   uid_t uid=0;gid_t gid=0;pid_t pid=0;socklen_t length=sizeof(pid);
   return getpeereid(fd,&uid,&gid)==0 && uid==geteuid() &&
       getsockopt(fd,SOL_LOCAL,LOCAL_PEERPID,&pid,&length)==0 && length==sizeof(pid) && pid>0 && (!expected || pid==expected);
+#endif
 }
 }
 struct CaptureServer::State {
@@ -134,8 +165,12 @@ struct CaptureServer::State {
     } catch(...) {Cleanup();throw;}
   }
   ~State() {
-    const char stop=1;if(wake_write.value>=0) (void)write(wake_write.value,&stop,1);
-    if(worker.joinable()) worker.join();Cleanup();
+    const char stop=1;if(wake_write.value>=0) {
+      ssize_t written;
+      do { written = write(wake_write.value,&stop,1); } while (written < 0 && errno == EINTR);
+    }
+    if(worker.joinable()) worker.join();
+    Cleanup();
   }
   void Cleanup() {
     struct stat current{};
