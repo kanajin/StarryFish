@@ -16,6 +16,8 @@ on:
       - 'licenses/**'
       - 'THIRD_PARTY_NOTICES.md'
       - '.github/workflows/macos.yml'
+      - '.github/workflows/desktop.yml'
+      - '.gitattributes'
   pull_request:
     paths: *sources
   workflow_dispatch:
@@ -65,6 +67,7 @@ jobs:
           python3 -B hosts/macos/checks/process_lifecycle.py
           python3 -B hosts/macos/checks/build_inputs.py
           node hosts/webview2/checks/scripts.js
+          node hosts/webview2/checks/proxy_profiles.cjs --macos
           node hosts/webview2/checks/tarou_debugger.js
           node hosts/webview2/checks/helper_windows.js
           node hosts/macos/checks/helper_ready.js

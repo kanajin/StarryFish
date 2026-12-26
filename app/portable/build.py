@@ -45,7 +45,7 @@ def extension_files(root):
 def compare(receipts, root=desktop.REPO):
     expected = desktop.identity(root)
     inventories = {}
-    for host, (field, prefix) in INVENTORIES.items():
+    for host, (field, _) in INVENTORIES.items():
         receipt = receipts.get(host)
         if not isinstance(receipt, dict) or receipt.get('desktop') != expected:
             raise ValueError(host + ': missing or different desktop version or digest')
@@ -54,10 +54,12 @@ def compare(receipts, root=desktop.REPO):
     return expected
 
 
-def check_inventories(inventories, root):
+def check_inventories(inventories, root, *, include_linux=True):
     sources = desktop.shared_inputs(root)
     for host, (_, prefix) in INVENTORIES.items():
-        files = inventories[host]
+        if host == 'linux' and not include_linux:
+            continue
+        files = inventories.get(host)
         if not isinstance(files, dict) or any(files.get(prefix + key) != value for key, value in sources.items()):
             raise ValueError(host + ': missing or different shared source in native inventory')
     for path in extension_files(root):
@@ -72,25 +74,27 @@ def check_inventories(inventories, root):
         name = path.relative_to(root).as_posix()
         linux_name = 'shared/' + path.relative_to(root / 'hosts/common').as_posix()
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        if inventories['linux'].get(linux_name) != digest:
+        if include_linux and inventories['linux'].get(linux_name) != digest:
             raise ValueError('linux: different CEF input ' + name)
         if inventories['macos'].get(name) != digest:
             raise ValueError('macos: different CEF input ' + name)
 
 
-def audit_windows(receipt):
+def audit_windows(receipt, *, include_linux=True):
     """Check the Windows receipt against source inventories, without fabricating native receipts."""
     import importlib.util
     if not isinstance(receipt, dict) or receipt.get('desktop') != desktop.identity():
         raise ValueError('windows: stale desktop version or digest')
     inventories = {'windows': receipt.get('inputs')}
     for host, function in (('linux', 'source_manifest'), ('macos', 'source_inputs')):
+        if host == 'linux' and not include_linux:
+            continue
         path = desktop.REPO / 'hosts' / host / 'build.py'
         spec = importlib.util.spec_from_file_location('starryfish_' + host, path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         inventories[host] = getattr(module, function)()
-    check_inventories(inventories, desktop.REPO)
+    check_inventories(inventories, desktop.REPO, include_linux=include_linux)
 
 
 def test(expected):
@@ -124,6 +128,8 @@ if __name__ == '__main__':
     commands.add_parser('identity')
     audit = commands.add_parser('audit', help='check a local Windows receipt against Linux and macOS sources')
     audit.add_argument('--windows', type=Path, required=True)
+    audit.add_argument('--scope', choices=('all', 'windows-macos'), default='all',
+                       help='windows-macos avoids loading the experimental Linux host')
     commands.add_parser('test').add_argument('--expected', help='expected JSON from the identity command')
     check = commands.add_parser('compare', help='compare already verified host build receipts')
     for host in INVENTORIES:
@@ -133,8 +139,10 @@ if __name__ == '__main__':
         test(args.expected)
     elif args.command == 'audit':
         try:
-            audit_windows(json.loads(args.windows.read_text(encoding='utf-8')))
-            print('PASS Windows receipt vs Linux and macOS source inventories only')
+            include_linux = args.scope == 'all'
+            audit_windows(json.loads(args.windows.read_text(encoding='utf-8')), include_linux=include_linux)
+            targets = 'Linux and macOS' if include_linux else 'macOS'
+            print('PASS Windows receipt vs ' + targets + ' source inputs only')
         except (OSError, ValueError) as error:
             parser.error(str(error))
     elif args.command == 'compare':

@@ -1,7 +1,10 @@
 // Original pinned PAC compiler; synthetic worker/proxy APIs and names only.
 // No browser, network, actual configuration or credentials.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
-const OmegaPac=require('../.deps/zeroomega/js/omega_pac.min.js');
+// Use only the selected host's verified dependency, never a fallback from another checkout.
+const OmegaPac = process.argv[2] === '--macos'
+  ? require('../../macos/.deps/zeroomega/js/omega_pac.min.js')
+  : require('../.deps/zeroomega/js/omega_pac.min.js');
 const read=file=>fs.readFileSync(path.join(__dirname,file),'utf8');
 const helperSource=read('../../../app/src/proxy_profiles.js'),menuSource=read('../../../app/src/proxy_menu.js');
 const actionSource=read('../../../app/src/proxy_initialization.js');

@@ -77,6 +77,15 @@ class DesktopInputs(unittest.TestCase):
         for entry in inputs.values():
             entry['desktop'] = identity.copy()
         self.assertEqual(build.compare(inputs, self.root), identity)
+        pair = {'windows': inputs['windows']['inputs'], 'macos': dict(inputs['macos']['source_inputs'])}
+        build.check_inventories(pair, self.root, include_linux=False)
+        with self.assertRaisesRegex(ValueError, 'linux'):
+            build.check_inventories(pair, self.root)
+        for filename in ('hosts/common/cef/login_client.cpp', 'app/src/proxy_bridge.js',
+                         'app/src/character_shortcuts.js'):
+            stale = {**pair, 'macos': {**pair['macos'], filename: '0' * 64}}
+            with self.assertRaisesRegex(ValueError, 'macos'):
+                build.check_inventories(stale, self.root, include_linux=False)
         for host, field, key in (('linux', 'sources', 'shared/cef/login_client.cpp'),
                                  ('macos', 'source_inputs', 'hosts/common/posix/capture_transport.cpp')):
             original = inputs[host][field].pop(key)

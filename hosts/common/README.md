@@ -33,11 +33,19 @@ node hosts/webview2/checks/character_shortcuts.cjs
 python -B hosts/linux/build.py test --portable
 ```
 
-[三端工作流](../../.github/workflows/desktop.yml) 在 Windows、Ubuntu 和 macOS 上分别编译共享库、核对同一份输入、运行 C++、Python 和脚本检查。Linux 作业还运行合成目录与 IPC 测试，并用锁定的 CEF 头文件检查宿主。Windows 正式流程与 macOS 预览发布依赖这组检查。浏览器宿主须另按 [Windows](../../handover/DEVELOPMENT.md)、[CachyOS](../linux/README.md) 和 [Apple Silicon](../macos/PREVIEW.md) 的说明构建。Ubuntu 上的共享测试不能代替 CachyOS 桌面、GPU 或沙箱验收。
+[Windows 与 macOS 工作流](../../.github/workflows/desktop.yml) 在两个平台编译共享库，按同一个提交的源码摘要运行 C++、Python 和脚本检查。Windows 正式构建和 macOS 预览发布都依赖这组检查。推送到 `refactor/desktop` 时还会运行 Windows 和 [Apple Silicon](../../.github/workflows/macos.yml) 原生构建及隔离检查，不会发布版本。代理脚本检查需要 ZeroOmega，由各宿主校验锁定依赖后再执行。
+
+[Linux 工作流](../../.github/workflows/linux.yml) 独立运行共享库与 Linux 构建工具的离线测试。需要检查 POSIX 适配和锁定的 CEF 头文件时，手动选择 `native_checks`。该工作流不作为 Windows 构建或 macOS 预览发布的前置条件。Ubuntu 检查无法覆盖 CachyOS 桌面、GPU 和沙箱验收。
+
+浏览器宿主按 [Windows](../../handover/DEVELOPMENT.md)、[Apple Silicon](../macos/PREVIEW.md) 和 [CachyOS](../linux/README.md) 的说明分别构建。
 
 ## 核对三端是否编入同一份共享代码
 
-每个宿主的 `build.py verify` 在本机验证已有产物。Windows 构建后可先用 `python -B app/portable/build.py audit --windows hosts/webview2/.build/build-receipt.json` 核对本机收据与另外两端的源码清单。这个检查已接入 Windows 工作流，不会产生其他平台的构建记录。
+每个宿主的 `build.py verify` 在本机验证已有产物。Windows 工作流还会核对 Windows 构建收据与 macOS 源码清单，覆盖共享库、固定脚本和 macOS 使用的 CEF 文件。省略 `--scope windows-macos` 即可同时核对 Linux 清单。这两种检查都不会产生其他平台的构建记录。
+
+```sh
+python -B app/portable/build.py audit --scope windows-macos --windows hosts/webview2/.build/build-receipt.json
+```
 
 三份通过验证的 `build-receipt.json` 可保存在不同位置，在同一源码版本下运行下面的命令，参数指向各自的记录。
 

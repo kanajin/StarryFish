@@ -16,8 +16,8 @@ import subprocess
 HOST = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HOST))
 from build import APP, BUILD, CEF, checked, inspect_bytes, verify_extension_files, verify_bundle, user_script_members, ROOT, ASSET_HASHES, bundled_extensions, runtime_manifest
-from build import desktop, plist, source_inputs
-from user_script_package import assemble
+from build import EMBEDDED_SOURCES, desktop, plist, source_inputs
+from user_script_package import PAGE_SCRIPTS, assemble
 
 
 class BuildInputs(unittest.TestCase):
@@ -225,14 +225,30 @@ class BuildInputs(unittest.TestCase):
         inputs = source_inputs()
         for path, expected in desktop.shared_inputs().items():
             self.assertEqual(inputs[path], expected)
-        for filename in ('app/src/scripts/script_groups.json', 'app/src/proxy_bridge.js'):
-            self.assertIn(filename, inputs)
+        for source in desktop.cef_files():
+            name = source.relative_to(ROOT).as_posix()
+            self.assertEqual(inputs[name], hashlib.sha256(source.read_bytes()).hexdigest(), name)
+        self.assertIn('app/src/scripts/script_groups.json', inputs)
+        for symbol, filename in PAGE_SCRIPTS.items():
+            source = ROOT / 'app/src' / filename
+            self.assertEqual(EMBEDDED_SOURCES[symbol], source)
+            self.assertEqual(inputs['app/src/' + filename], hashlib.sha256(source.read_bytes()).hexdigest())
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'Contents').mkdir()
             plist(root, 'StarryFish', 'org.starryfish.test')
             info = plistlib.loads((root / 'Contents/Info.plist').read_bytes())
             self.assertEqual(info['CFBundleShortVersionString'], desktop.version())
+
+    def test_static_registration_without_app_bundle(self):
+        # Exercise the same script contract as Windows, with CEF's static manifest.
+        members = user_script_members()
+        members['manifest.json'] = runtime_manifest(members['manifest.json'], 'Scripts')
+        with tempfile.TemporaryDirectory() as directory:
+            for name, data in members.items():
+                (Path(directory) / name).write_bytes(data)
+            check = ROOT / 'hosts/webview2/checks/user_scripts.js'
+            subprocess.run(['node', check, directory, '--static'], check=True, timeout=30)
 
     def test_fixed_user_script_assembly_rejects_changed_assets(self):
         raw = {name: (ROOT / 'app/src/bundled_assets' / name).read_bytes() for name in ASSET_HASHES}

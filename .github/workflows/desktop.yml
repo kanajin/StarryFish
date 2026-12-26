@@ -1,4 +1,4 @@
-name: Shared desktop checks
+name: Windows and macOS checks
 
 on:
   push:
@@ -6,9 +6,17 @@ on:
     paths: &sources
       - 'VERSION'
       - 'app/**'
-      - 'hosts/**'
+      - 'hosts/common/**'
+      - 'hosts/webview2/**'
+      - 'hosts/macos/**'
+      - 'assets/**'
+      - 'tools/**'
+      - 'licenses/**'
+      - 'THIRD_PARTY_NOTICES.md'
       - '.gitattributes'
-      - '.github/workflows/*.yml'
+      - '.github/workflows/desktop.yml'
+      - '.github/workflows/macos.yml'
+      - '.github/workflows/release.yml'
   pull_request:
     paths: *sources
   workflow_dispatch:
@@ -19,6 +27,7 @@ permissions:
 
 jobs:
   reference:
+    # Compute a source digest only. No host dependencies or SDKs.
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -37,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, ubuntu-24.04, macos-15]
+        os: [windows-2022, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
@@ -54,53 +63,20 @@ jobs:
         env:
           EXPECTED: ${{ needs.reference.outputs.identity }}
         run: python -B app/portable/build.py test --expected "$EXPECTED"
+      # Each native host runs proxy_profiles.cjs after verifying its own ZeroOmega package.
       - name: Check shared page adapters in an isolated VM
         run: |
           node hosts/webview2/checks/loading_display.cjs
           node hosts/webview2/checks/character_shortcuts.cjs
           node hosts/webview2/checks/scripts.js
           node hosts/webview2/checks/login_resume.cjs
-          node hosts/webview2/checks/proxy_profiles.cjs
-      - name: Check Linux build tools without a CEF runtime
-        if: runner.os == 'Linux'
-        run: python -B hosts/linux/build.py test --portable
       - name: Check macOS build inputs without an app bundle
         if: runner.os == 'macOS'
         run: python -B hosts/macos/checks/build_inputs.py
 
-  linux-host:
-    # No desktop session, elevation, CEF launch or release work on this runner.
-    needs: shared
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - name: Check prerequisites
-        run: |
-          python3 -B hosts/linux/build.py doctor
-          node --version
-          pkg-config --exists x11 openssl
-      - name: Read JSON headers from the distribution package in a temporary directory
-        working-directory: ${{ runner.temp }}
-        run: |
-          mkdir -p lists/partial
-          apt-get -o Dir::State::lists="$PWD/lists" -o Dir::Cache="$PWD" update
-          apt-get -o Dir::State::lists="$PWD/lists" download nlohmann-json3-dev libxtst-dev libxi-dev libxfixes-dev
-          for file in *.deb; do dpkg-deb --extract "$file" headers; done
-          echo "CPLUS_INCLUDE_PATH=$PWD/headers/usr/include" >> "$GITHUB_ENV"
-      - name: Exercise synthetic XDG, socket, proxy and cache checks
-        run: python3 -B hosts/linux/build.py test --models
-      - name: Type-check Linux adapters against the pinned CEF SDK
-        run: |
-          python3 -B hosts/linux/build.py fetch
-          python3 -B hosts/linux/build.py test --headers
-
   windows-host:
     # Main already builds this host. Catch adapter breakage before merging too.
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/refactor/desktop'
-    needs: shared
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -115,6 +91,5 @@ jobs:
         working-directory: hosts/webview2
       - run: py -3.12 -B build.py verify
         working-directory: hosts/webview2
-
-      - name: Compare verified Windows inputs with Linux and macOS source inventories
-        run: py -3.12 -B app/portable/build.py audit --windows hosts/webview2/.build/build-receipt.json
+      - name: Compare verified Windows inputs with the macOS source inventory
+        run: py -3.12 -B app/portable/build.py audit --scope windows-macos --windows hosts/webview2/.build/build-receipt.json
