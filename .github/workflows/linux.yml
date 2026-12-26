@@ -37,7 +37,8 @@ jobs:
 
   linux-host:
     # No desktop session, elevation, CEF launch or release work on this runner.
-    if: github.event_name == 'workflow_dispatch' && inputs.native_checks
+    # Exercise both CEF versions on the integration branch before merging.
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/refactor/desktop') || (github.event_name == 'workflow_dispatch' && inputs.native_checks)
     needs: logic
     runs-on: ubuntu-24.04
     timeout-minutes: 30

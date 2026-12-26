@@ -100,6 +100,8 @@ bool ResourceType(cef_resource_type_t type) {
   return type==RT_IMAGE || type==RT_SCRIPT || type==RT_STYLESHEET || type==RT_FONT_RESOURCE || type==RT_MEDIA;
 }
 gbrowser::cache::Request Request(CefRefPtr<CefRequest> request) {
+  // Explicit reloads bypass the optional host cache as well as Chromium's.
+  if (request->GetFlags() & (UR_FLAG_SKIP_CACHE | UR_FLAG_DISABLE_CACHE)) return {};
   gbrowser::cache::Request result{request->GetURL(),request->GetMethod(),{}};
   CefRequest::HeaderMap headers;request->GetHeaderMap(headers);
   for(const auto& [name,value]:headers) result.headers.emplace_back(name,value);

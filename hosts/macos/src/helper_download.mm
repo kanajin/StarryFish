@@ -103,13 +103,18 @@ std::string Fetch(const std::string& address,size_t limit,double timeout=90){
   return result;
 }
 }
-DownloadedHelpers DownloadLatestHelpers(){
+MacPreview LatestMacPreview() {
+  @autoreleasepool {
+    return LatestMacPreview([](const std::string& url, size_t limit) { return Fetch(url, limit, 20); });
+  }
+}
+DownloadedHelpers DownloadLatestHelpers(const std::string& installed_tarou){
   @autoreleasepool {
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(240);
     return DownloadLatestHelpers([deadline](const std::string& url,size_t limit){
       const auto remaining=std::chrono::duration<double>(deadline-std::chrono::steady_clock::now()).count();
       return Fetch(url,limit,std::min(90.0,remaining));
-    });
+    },installed_tarou);
   }
 }
 }

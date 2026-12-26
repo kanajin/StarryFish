@@ -7,6 +7,7 @@ import io
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -165,6 +166,11 @@ def plist(bundle, executable, identifier, helper=False):
         info['LSUIElement'] = True
     else:
         info['CFBundleIconFile'] = APP_ICON.name
+        # The preview tag is independent of VERSION. A development build
+        # cannot claim to be the last published preview of the same version.
+        tag = re.fullmatch(r'refs/tags/macos-preview-([0-9]{8})', os.environ.get('GITHUB_REF', ''))
+        if tag and executable == 'StarryFish':
+            info['StarryFishPreviewDate'] = tag.group(1)
     with (bundle / 'Contents/Info.plist').open('wb') as out:
         plistlib.dump(info, out)
 

@@ -2,6 +2,24 @@
 
 Windows、Linux 和 macOS 在同一份检出中开发。三个宿主都编译 [starryfish_policy](../../app/portable/CMakeLists.txt)，版本取自根目录 [VERSION](../../VERSION)。共享改动随同一个提交进入各端下次构建。已有安装仍需各平台提供可用的升级包。
 
+## 开发分支的功能对照
+
+下表按宿主入口和实现核对。开发分支的改动需要随下次发布交付。macOS 面向 Apple Silicon，Linux 面向 CachyOS 的 XWayland 环境，桌面行为仍需实机验收。
+
+| 功能 | Windows | macOS | Linux 实验 |
+|---|---|---|---|
+| 游戏快捷键 | 原生键位录入、SendInput | 侧栏或工具栏「键位」，也可从「显示 → 功能 → 游戏快捷键」选择单键。移动指针，向前台游戏子窗发送本地鼠标事件 | 菜单改键和 XTest 指针输入 |
+| 书签与汉化 | 每份资料可独立开关，刷新游戏页 | 「显示 → 功能 → 书签与汉化」按资料保存。重启后选择对应的静态扩展，全部关闭则不加载该扩展 | 独立开关和页面脚本，无扩展跨域翻译桥 |
+| 双窗与网页操作 | 主副窗、同步箭头、裁切、游戏历史 | 双窗、单向同步、裁切，按最近操作窗后退、前进、刷新和查找 | 同一套 CEF 导航和查找处理，地址提交及同步仍取主窗 |
+| 技能 CD 与网络抓取 | 悬浮条、MCP | 悬浮条、MCP | CEF 覆盖条、MCP。三端只持久化 CD 开关，抓取需显式启动 |
+| 代理与缓存 | ZeroOmega 和公开静态缓存 | ZeroOmega 和公开静态缓存 | 系统、直连、固定代理、回环 PAC 和部分情景导入。缓存限已核实的直连 |
+| 太郎和肉鸽助手 | 安装器和面板，太郎单独更新 | 联网或本地 ZIP 安装，也可恢复上一组。太郎面板「更新」只查询太郎正式版，新版通过检查后沿用肉鸽原包，重启切换 | 尚无兼容面板，不执行第三方扩展 ZIP |
+| 用户资料 | 多资料与加密导入导出 | 多资料与回收站。已有归档、存储和恢复测试，完整迁移界面尚未接入 | 隔离的 XDG 目录，尚无多资料切换和迁移 |
+| 模型后台控制 | 源码版支持 | 暂无 Windows 模型控制 SDK 对应接口 | 暂无该接口 |
+| 应用更新 | Windows 安装版核验升级 | 点击「检查版本更新」查询最近 30 条发布中的 macOS 预览标签，检查安装包和校验文件条目。打开对应发布页后自行校验和替换 | 打开项目发布页，尚无安装包 |
+
+三端使用同一份 23 项键位定义，首次关闭总开关。只有前台游戏视图可以触发，输入框和组合键不触发。macOS 的 Command+Shift+R 与 Linux 的 Ctrl+Shift+R 可强制刷新。书签和汉化首次均开启。macOS 上仅启用书签时不带翻译服务或网络权限，取消关闭窗口会放弃待保存的脚本选择。
+
 ## 在哪里改功能
 
 | 范围 | 共同实现 | 宿主保留的职责 |
@@ -10,10 +28,10 @@ Windows、Linux 和 macOS 在同一份检出中开发。三个宿主都编译 [s
 | 隐藏 GBF 加载小人和文字 | [一份页面脚本](../../app/src/loading_display.js) 由共享库嵌入，执行时再次核对顶层及来源 | 三端各自接入菜单和文档生命周期。Windows 和 Linux 共用开关文件格式，macOS 保留预览版的本地存储格式 |
 | 蓝色配色与布局 | [shell_model](shell_model.h) 提供配色、逻辑像素布局和文档代次 | Windows 和 Linux 共用蓝色配色。macOS 保留原生外观。各端自行处理窗口、DPI 和绘制 |
 | 双窗 | [双窗尺寸与状态](../../app/src/dual_pane_model.h) 和 [工作区锚点](../../app/src/pane_geometry.h) | Windows 和 Linux 复用创建顺序门禁，macOS 和 Linux 复用视口分割。实际窗口变更仍由宿主完成 |
-| 代理、书签与汉化 | [情景选择格式](../../app/src/proxy_preference_model.h)、[固定资产清单](../../app/src/scripts/script_groups.json)、[脚本生成器](../../app/tools/user_script_package.py) | Windows 动态注册，macOS 静态注册。Linux 使用有限的原生代理和页面脚本，关闭扩展，跨域翻译能力有限 |
-| 游戏快捷键 | [绑定与队列](../../app/src/game_shortcuts.h)、[只读探测](../../app/src/character_shortcuts.js) 和 [契约检查](../../app/checks/character_shortcuts_contract.h) | Windows 使用 SendInput，Linux 实验使用 XTest。macOS 编译共享逻辑，尚未提供原生派发 |
+| 代理、书签与汉化 | [情景选择格式](../../app/src/proxy_preference_model.h)、[固定资产清单](../../app/src/scripts/script_groups.json)、[脚本生成器](../../app/tools/user_script_package.py) | Windows 动态注册，macOS 按资料选择同一扩展标识下的静态注册清单。Linux 使用有限的原生代理和页面脚本，关闭扩展，跨域翻译能力有限 |
+| 游戏快捷键 | [绑定与队列](../../app/src/game_shortcuts.h)、[只读探测](../../app/src/character_shortcuts.js) 和 [契约检查](../../app/checks/character_shortcuts_contract.h) | 三端共享[名称和分组](../../app/src/game_key_catalog.h)。macOS 和 Linux 复用 [CEF 过滤、队列及目标校验](cef/game_keys.cpp)，平台只处理本地输入和焦点 |
 | 技能 CD、网络观察、静态缓存 | [冷却解析](../../app/src/skill_cooldown_model.h)、[抓取会话](../../app/src/capture_session.h)、[静态缓存策略](../../app/src/static_cache_policy.h) | CEF 两端复用 [浏览器适配](cef/) 与 [POSIX 文件、后台队列和 IPC](posix/)。原生 JSON、存储目录、悬浮条和 WebView2 回调保留在宿主 |
-| 版本更新 | [版本和源码摘要](../../app/portable/desktop.py) | Windows 继续通过现有安装器核验和升级。Linux 和 macOS 菜单仅打开项目发布页，未实现自动下载安装 |
+| 版本更新 | [版本和源码摘要](../../app/portable/desktop.py) | Windows 继续通过现有安装器核验和升级。macOS 只比较预览标签日期，开发构建只显示可下载的预览。Linux 打开发布页 |
 
 共享库使用标准 C++17，编译单元写入 [sources.txt](../../app/portable/sources.txt)。Windows 的 [gbrowser_core](../../app/CMakeLists.txt) 仍然链接 Windows 系统库。Linux 和 macOS 只从它的子目录引入可移植目标。文件、系统权限、代理提交、加密和浏览器对象保留在宿主。各系统的资料目录独立，未增加账号、凭据或资料同步。
 
@@ -35,7 +53,7 @@ python -B hosts/linux/build.py test --portable
 
 [Windows 与 macOS 工作流](../../.github/workflows/desktop.yml) 在两个平台编译共享库，按同一个提交的源码摘要运行 C++、Python 和脚本检查。Windows 正式构建和 macOS 预览发布都依赖这组检查。推送到 `refactor/desktop` 时还会运行 Windows 和 [Apple Silicon](../../.github/workflows/macos.yml) 原生构建及隔离检查，不会发布版本。代理脚本检查需要 ZeroOmega，由各宿主校验锁定依赖后再执行。
 
-[Linux 工作流](../../.github/workflows/linux.yml) 独立运行共享库与 Linux 构建工具的离线测试。需要检查 POSIX 适配和锁定的 CEF 头文件时，手动选择 `native_checks`。该工作流不作为 Windows 构建或 macOS 预览发布的前置条件。Ubuntu 检查无法覆盖 CachyOS 桌面、GPU 和沙箱验收。
+[Linux 工作流](../../.github/workflows/linux.yml) 独立运行共享库与 Linux 构建工具的离线测试。在 `refactor/desktop` 推送触发工作流时自动检查 POSIX 适配和锁定的 CEF 头文件，其他分支可在手动运行时选择 `native_checks`。该工作流不作为 Windows 构建或 macOS 预览发布的前置条件。Ubuntu 检查无法覆盖 CachyOS 桌面、GPU 和沙箱验收。
 
 浏览器宿主按 [Windows](../../handover/DEVELOPMENT.md)、[Apple Silicon](../macos/PREVIEW.md) 和 [CachyOS](../linux/README.md) 的说明分别构建。
 

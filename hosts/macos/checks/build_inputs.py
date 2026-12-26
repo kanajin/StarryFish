@@ -9,6 +9,7 @@ import plistlib
 import re
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 import sys
 import subprocess
@@ -239,6 +240,13 @@ class BuildInputs(unittest.TestCase):
             plist(root, 'StarryFish', 'org.starryfish.test')
             info = plistlib.loads((root / 'Contents/Info.plist').read_bytes())
             self.assertEqual(info['CFBundleShortVersionString'], desktop.version())
+            for ref, stamp in (('refs/heads/main', None), ('refs/tags/v0.1.14', None),
+                               ('refs/tags/macos-preview-20261226', '20261226'),
+                               ('refs/tags/macos-preview-20261226-test', None)):
+                with patch.dict(os.environ, {'GITHUB_REF': ref}):
+                    plist(root, 'StarryFish', 'org.starryfish.test')
+                    tagged = plistlib.loads((root / 'Contents/Info.plist').read_bytes())
+                    self.assertEqual(tagged.get('StarryFishPreviewDate'), stamp)
 
     def test_static_registration_without_app_bundle(self):
         # Exercise the same script contract as Windows, with CEF's static manifest.

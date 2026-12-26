@@ -7,6 +7,7 @@
 #include "include/cef_life_span_handler.h"
 #include "include/cef_load_handler.h"
 #include "include/cef_keyboard_handler.h"
+#include "include/cef_focus_handler.h"
 #include "include/cef_request_handler.h"
 #include "include/cef_jsdialog_handler.h"
 #include "include/cef_request_context.h"
@@ -38,6 +39,7 @@ class BrowserClient final : public CefClient,
                             public CefDisplayHandler,
                             public CefLoadHandler,
                             public CefKeyboardHandler,
+                            public CefFocusHandler,
                             public CefDownloadHandler,
                             public CefRequestHandler,
                             public CefJSDialogHandler,
@@ -46,6 +48,10 @@ class BrowserClient final : public CefClient,
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+  CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
+  void OnGotFocus(CefRefPtr<CefBrowser> browser) override {
+    if (shell_) shell_->BrowserFocused(browser);
+  }
   CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
   CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override { return this; }

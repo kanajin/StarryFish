@@ -14,6 +14,7 @@
 #include "login_client.h"
 #include "game_ui.h"
 #include "game_keys.h"
+#include "page_actions.h"
 #include "game_key_catalog.h"
 #include "cooldown_observer.h"
 #include "capture_transport.h"
@@ -48,7 +49,7 @@
 
 namespace starryfish::linux_host {
 namespace {
-enum Command { Reload = 1, Add, Minimize, Maximize, Close, Theme, Menu, Title,
+enum Command { Reload = 1, ReloadFresh, Add, Minimize, Maximize, Close, Theme, Menu, Title,
                CloseTab, NextTab, PreviousTab, Address, LayoutOne, LayoutTwo,
                Light, Dark, Back, Forward, Home, Releases, Features, HideLoading,
                Dual, Sync, HideMoba, HideSecondary, Bookmarks, Translation, FindText, FindNext, FindPrevious,
@@ -95,6 +96,10 @@ int WindowCommand(starryfish::browser::Shortcut action) {
     case Shortcut::Back: return Back;
     case Shortcut::Forward: return Forward;
     case Shortcut::Reload: return Reload;
+    case Shortcut::ReloadFresh: return ReloadFresh;
+    case Shortcut::Find: return FindText;
+    case Shortcut::FindNext: return FindNext;
+    case Shortcut::FindPrevious: return FindPrevious;
     default: return 0;
   }
 }
@@ -164,6 +169,10 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
     } catch (...) { keys_writable_ = false; }
     if (initial_ != gbrowser::GbfHomeUrl()) return;
     try {
+      if (auto bytes = ReadPrivateFile(config_, "skill-overlay.state", 4))
+        skill_ = starryfish::browser::DecodeSkillOverlay(*bytes).value();
+    } catch (...) { skill_writable_ = false; }
+    try {
       auto setting = ReadPrivateFile(config_, "cache.state", 64);
       if (setting && *setting != "STARRYFISH-CACHE-ON\n" && *setting != "STARRYFISH-CACHE-OFF\n")
         throw std::runtime_error("Invalid cache option");
@@ -195,12 +204,9 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
     // CEF requires unique IDs, including F5 and Ctrl+R for the same command.
     int id = FirstAccelerator;
     for (const auto& key : starryfish::browser::kWindowBindings) {
-      window_->SetAccelerator(id++, key.key, key.shift, key.primary, key.alt, key.key != 0x74);
+      window_->SetAccelerator(id++, key.key, key.shift, key.primary, key.alt, key.primary || key.shift || (key.key != 0x74 && key.key != 0x72));
     }
     window_->SetAccelerator(Menu, 'F', false, false, true, true);
-    window_->SetAccelerator(FindText, 'F', false, true, false, true);
-    window_->SetAccelerator(FindNext, 0x72, false, false, false, true);
-    window_->SetAccelerator(FindPrevious, 0x72, true, false, false, true);
     window_->SetAccelerator(StopFind, 0x1b, false, false, false, false);
     if (initial_ == gbrowser::GbfHomeUrl()) {
       proxy_.emplace(config_, kProxyPresets);
@@ -209,6 +215,7 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
       if (held_home_) window_->SetTitle("StarryFish · 请在菜单中确认代理");
     }
     AddTab(held_home_ ? "about:blank" : initial_);
+    if (skill_) strip_.Attach(window_, this, Cooldown);
     ApplyTheme(); Place(); window_->Show();
     if (initial_ == gbrowser::GbfHomeUrl()) {
       try {
@@ -324,7 +331,8 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
     auto menu = CefMenuModel::CreateMenuModel(this);
     menu->AddItem(Home, "打开 GBF 主页");
     menu->AddItem(Back, "后退"); menu->AddItem(Forward, "前进"); menu->AddItem(Reload, "刷新");
-    if (auto browser = CurrentBrowser()) {
+    menu->AddItem(ReloadFresh, "强制刷新 (Ctrl+Shift+R)");
+    if (auto browser = CommandBrowser()) {
       const auto frame = browser->GetMainFrame();
       const bool game = frame && gbrowser::CopyableGameRoute<char>(frame->GetURL().ToString());
       menu->SetEnabled(Back, game || browser->CanGoBack());
@@ -364,6 +372,8 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
       }
     }
     menu->AddItem(FindText, "在页面中查找 (Ctrl+F)");
+    menu->AddItem(FindNext, "查找下一个 (Ctrl+G)");
+    menu->AddItem(FindPrevious, "查找上一个 (Ctrl+Shift+G)");
     if (auto shortcuts = menu->AddSubMenu(GameMenu, "游戏快捷键")) {
       shortcuts->AddCheckItem(KeyMaster, !keys_writable_ ? "配置异常，保留原文件" :
           pointer_.available() ? "启用游戏快捷键" : "XTest 不可用");
@@ -420,7 +430,8 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
       features->AddItem(CacheClear, "清空静态缓存");
       features->SetEnabled(CacheClear, cache_ && stats.available);
       features->AddSeparator();
-      features->AddCheckItem(Cooldown, "技能 CD 悬浮条");
+      features->AddCheckItem(Cooldown, skill_writable_ ? "技能 CD 悬浮条" : "技能 CD 设置异常，保留原文件");
+      features->SetEnabled(Cooldown, skill_writable_);
       features->SetChecked(Cooldown, skill_);
       auto state = capture_.Current();
       const auto endpoint = server_ ? " · PID " + std::to_string(getpid()) : " · IPC 不可用";
@@ -542,7 +553,15 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
     }
     return true;
   }
+  void BrowserFocused(CefRefPtr<CefBrowser> browser) override {
+    auto* tab = Find(browser);
+    if (!tab || tab->tearing_down || tab->close_pending || (tab->button ? tab->id != active_ : !dual_)) return;
+    if (!game_keys_.Owns(browser->GetIdentifier())) CancelKeys();
+    watch_left_ = !tab->button;
+    RenderStrip();
+  }
   void BrowserClosed(CefRefPtr<CefBrowser> browser) override {
+    search_.End(browser->GetIdentifier());
     if (game_keys_.Owns(browser->GetIdentifier())) CancelKeys();
     router_->Remove(browser->GetIdentifier());
     auto* tab = Find(browser);
@@ -597,6 +616,7 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
     }
   }
   void NavigationStarted(CefRefPtr<CefBrowser> browser) override {
+    search_.End(browser->GetIdentifier());
     if (auto* tab = Find(browser)) {
       const auto frame = browser->GetMainFrame();
       if (!frame || !frame->IsMain() || !frame->IsValid()) return;
@@ -700,6 +720,12 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
   CefRefPtr<CefBrowser> CurrentBrowser() {
     for (auto& tab : tabs_) if (tab.id == active_) return tab.browser;
     return nullptr;
+  }
+  // Keep address submissions and the explicit copy arrow on the primary tab.
+  CefRefPtr<CefBrowser> CommandBrowser() {
+    if (!watch_left_) return CurrentBrowser();
+    if (!dual_ || !secondary_ || secondary_->tearing_down || secondary_->close_pending) return nullptr;
+    return secondary_->browser;
   }
   void AddTab(const std::string& url) {
     if (!window_ || tabs_.size() >= starryfish::browser::kCompactTabLimit || closing_window_ ||
@@ -825,6 +851,13 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
         });
         break;
       case Cooldown:
+        if (!skill_writable_) break;
+        try {
+          AtomicWrite(config_, "skill-overlay.state", starryfish::browser::EncodeSkillOverlay(!skill_));
+        } catch (...) {
+          window_->SetTitle("StarryFish · 未能保存技能 CD 设置");
+          break;
+        }
         skill_ = !skill_;
         if (skill_) strip_.Attach(window_, this, Cooldown);
         else strip_.Detach();
@@ -843,13 +876,13 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
       case Sync: CopyGame(); break;
       case HideMoba: case HideSecondary: case Bookmarks: case Translation: ToggleFeature(command); break;
       case FindText:
-        finding_ = true; address_->SetText(query_); address_->SetPlaceholderText("查找文字 · Enter 下一处 · Esc 退出");
+        finding_ = true; address_->SetText(search_.query()); address_->SetPlaceholderText("查找文字 · Enter 下一处 · Esc 退出");
         address_->SetAccessibleName("在页面中查找"); address_->RequestFocus(); address_->SelectAll(false); break;
       case FindNext: case FindPrevious: Search(command == FindNext); break;
       case StopFind: StopSearch(); break;
       case Address: StopSearch(); address_->RequestFocus(); address_->SelectAll(false); break;
       case Menu: menu_->TriggerMenu(); break;
-      case Reload: if (browser) browser->Reload(); break;
+      case Reload: case ReloadFresh: cef::ReloadPage(CommandBrowser(), command == ReloadFresh); break;
       case Home:
         if (!tabs_.empty() && tabs_.front().id == 1 && tabs_.front().browser) {
           Select(1);
@@ -858,17 +891,7 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
         break;
       case HideLoading: ToggleDisplay(); break;
       case Releases: AddTab(starryfish::browser::kReleasesUrl); break;
-      case Back: case Forward:
-        if (browser) {
-          const auto frame = browser->GetMainFrame();
-          if (!frame) break;
-          const auto source = frame->GetURL().ToString();
-          if (gbrowser::CopyableGameRoute<char>(source))
-            frame->ExecuteJavaScript(std::string(gbrowser::GameHistorySource(command == Forward)), source, 0);
-          else if (command == Forward) browser->GoForward();
-          else browser->GoBack();
-        }
-        break;
+      case Back: case Forward: cef::PageHistory(CommandBrowser(), command == Forward); break;
       case Minimize: window_->Minimize(); break;
       case Maximize: if (window_->IsMaximized()) window_->Restore(); else window_->Maximize(); break;
       case Close: window_->Close(); break;
@@ -980,20 +1003,19 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
   void StopSearch() {
     if (!finding_) return;
     finding_ = false;
-    if (auto browser = CurrentBrowser()) {
+    if (auto browser = CommandBrowser(); browser && browser->IsValid()) {
       browser->GetHost()->StopFinding(true);
-      AddressChanged(browser, browser->GetMainFrame()->GetURL());
+      search_.End(browser->GetIdentifier());
       browser->GetHost()->SetFocus(true);
     }
+    if (auto primary = CurrentBrowser(); primary && primary->IsValid() && primary->GetMainFrame())
+      AddressChanged(primary, primary->GetMainFrame()->GetURL());
     address_->SetPlaceholderText("输入网址");
   }
   void Search(bool forward) {
-    const auto value = finding_ ? address_->GetText().ToString() : query_;
+    const auto value = finding_ ? address_->GetText().ToString() : search_.query();
     if (value.empty()) { Perform(FindText); return; }
-    if (auto browser = CurrentBrowser(); browser && value.size() <= 4096) {
-      browser->GetHost()->Find(value, forward, false, value == query_);
-      query_ = value;
-    }
+    cef::FindTextInPage(CommandBrowser(), search_, value, forward);
   }
   void LoadFeatures() {
     try {
@@ -1413,7 +1435,7 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
   capture::CaptureSession capture_;
   std::unique_ptr<posix::CaptureServer> server_;
   CooldownStrip strip_;
-  bool skill_ = false, watch_left_ = false;
+  bool skill_ = false, skill_writable_ = true, watch_left_ = false;
   WindowPointer pointer_;
   keys::Bindings bindings_ = keys::Defaults();
   cef::GameKeyRouter game_keys_;
@@ -1422,7 +1444,7 @@ class ShellWindow final : public DesktopShell, public CefWindowDelegate,
   std::optional<Pointer> prior_;
   int middle_tab_ = 0;
   bool finding_ = false;
-  std::string query_;
+  starryfish::browser::PageSearch search_;
   bool settings_writable_ = true;
   bool display_writable_ = true, hide_loading_ = false;
   IMPLEMENT_REFCOUNTING(ShellWindow);

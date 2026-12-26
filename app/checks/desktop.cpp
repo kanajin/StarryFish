@@ -2,6 +2,7 @@
 #include "browser_policy.h"
 #include "game_navigation.h"
 #include "page_features.h"
+#include "extension_version.h"
 #include "gbf_policy.h"
 #include "bookmark_contract.h"
 #include "character_shortcuts_contract.h"
@@ -20,6 +21,11 @@ int main() {
   using namespace starryfish::shell;
   try {
     using namespace starryfish::browser;
+    for (auto invalid : {"", "1.", ".1", "1.02", "1.2.3.0.0", "0.0.0.0", "v1", "1.-1", "65536", "1a"})
+      Check(!ParseExtensionVersion(invalid));
+    Check(ParseExtensionVersion("1.2") == ParseExtensionVersion("1.2.0.0"));
+    Check(ParseExtensionVersion("1.10.0").value() > ParseExtensionVersion("1.9.65535.65535").value());
+    Check(ParseExtensionVersion("0.0.1").value() < ParseExtensionVersion("1").value());
     using gbrowser::PageFeatures;
     Check(PageFeatures{}.Encode() == "11");
     for (const auto bits : {"00", "01", "10", "11"}) {
@@ -69,6 +75,17 @@ int main() {
       for (size_t i = 0; i < n; ++i) Check(CycleTab(CycleTab(i, n, false), n, true) == i);
       Check(NeighborAfterClose(n, n) == n - 1 && NeighborAfterClose(0, n) == 0);
     }
+    PageSearch search;
+    Check(search.Accept(1, "文字") && !search.repeat());
+    Check(search.Accept(1, "文字") && search.repeat());
+    Check(search.Accept(2, "文字") && !search.repeat());
+    search.End(1);
+    Check(search.Accept(2, "文字") && search.repeat());
+    search.End(2);
+    Check(search.query() == "文字" && search.Accept(2, "文字") && !search.repeat());
+    Check(search.Accept(2, "another") && !search.repeat());
+    Check(!search.Accept(0, "invalid") && !search.Accept(2, "") && !search.Accept(2, std::string(4097, 'x')));
+    Check(search.query() == "another");
     for (const auto& binding : kWindowBindings) {
       Check(MatchShortcut(binding.key, binding.primary, binding.shift, binding.alt) == binding.action);
       Check(MatchShortcut(binding.key, binding.primary, binding.shift, binding.alt, true) == Shortcut::None);
@@ -78,6 +95,9 @@ int main() {
     Check(MatchShortcut('W', true, false, true) == Shortcut::None);
     Check(SubmittedAddress(" localhost:8080/test ") == "https://localhost:8080/test");
     Check(!ProductVersion().empty());
+    Check(EncodeSkillOverlay(true) == "ON\n" && EncodeSkillOverlay(false) == "OFF\n");
+    for (bool enabled : {false, true}) Check(DecodeSkillOverlay(EncodeSkillOverlay(enabled)) == enabled);
+    Check(!DecodeSkillOverlay("on\n") && !DecodeSkillOverlay("OFF") && !DecodeSkillOverlay("ON\nx"));
     for (bool hide : {false, true}) {
       const auto bytes = EncodeHiddenLoading(hide);
       Check(DecodeHiddenLoading(bytes) == hide);

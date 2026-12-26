@@ -22,6 +22,13 @@ struct HelperSource {
   size_t size=0;
 };
 using HelperFetch=std::function<std::string(const std::string&,size_t)>;
+// Only the official Apple Silicon preview channel. Never substitute a Windows
+// installer or use a link supplied in release notes.
+struct MacPreview {
+  std::string stamp, page;
+};
+MacPreview LatestMacPreview(const HelperFetch& fetch);
+MacPreview LatestMacPreview();
 HelperSource ResolveHelperSource(HelperRole role,const HelperFetch& fetch);
 struct DownloadedHelpers {
   std::array<std::string,2> archives;
@@ -29,6 +36,8 @@ struct DownloadedHelpers {
 };
 // Same release/snapshot selection rules as the Windows installer. A 404 only
 // permits Arcarum's documented snapshot fallback; other failures are terminal.
-DownloadedHelpers DownloadLatestHelpers(const HelperFetch& fetch);
-DownloadedHelpers DownloadLatestHelpers();
+// With an installed Tarou version, request only Tarou and skip downloading
+// when the release is not newer. An empty first archive means no update.
+DownloadedHelpers DownloadLatestHelpers(const HelperFetch& fetch, const std::string& installed_tarou = {});
+DownloadedHelpers DownloadLatestHelpers(const std::string& installed_tarou = {});
 }
