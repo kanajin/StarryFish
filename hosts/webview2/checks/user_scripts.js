@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const directory = path.join(__dirname, '../src/scripts');
+const directory = path.join(__dirname, '../../../app/src/scripts');
 const source = name => fs.readFileSync(path.join(directory, name), 'utf8');
 const config = JSON.parse(fs.readFileSync(path.join(__dirname,
   '../../../app/src/bundled_assets/GBF-Bookmark-Config.json'), 'utf8'));
@@ -289,11 +289,20 @@ function settingsWorker(store = {}, registered = new Map()) {
   // Build output is part of the installer; this catches a missing/inert seed or
   // source copied under a name absent from the actual extension manifest.
   await check('generated extension includes referenced code and an invoked seed', () => {
-    const root = process.argv[2] || path.join(__dirname, '../.build/native/Release/Scripts');
+    const root = process.argv[2] ? path.resolve(process.argv[2]) : path.join(__dirname, '../.build/native/Release/Scripts');
     const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
     const groups = JSON.parse(fs.readFileSync(path.join(root, 'script_groups.json'), 'utf8'));
-    assert.equal(manifest.content_scripts, undefined);
-    assert(manifest.permissions.includes('scripting') && manifest.permissions.includes('storage'));
+    if (process.argv[3] === '--static') {
+      assert.deepEqual(manifest.permissions, ['declarativeNetRequestWithHostAccess']);
+      const expected = Object.values(groups).flat().map(({world, runAt, js}) => ({
+        matches: ['https://game.granbluefantasy.jp/*', 'https://gbf.game.mbga.jp/*'], world, run_at: runAt, js
+      }));
+      const byName = (a, b) => a.js[0].localeCompare(b.js[0]);
+      assert.deepEqual([...manifest.content_scripts].sort(byName), expected.sort(byName));
+    } else {
+      assert.equal(manifest.content_scripts, undefined);
+      assert(manifest.permissions.includes('scripting') && manifest.permissions.includes('storage'));
+    }
     for (const name of [manifest.background.service_worker, 'request_policy.js', 'script_settings.js', 'status.js',
       ...Object.values(groups).flat().flatMap(group => group.js)]) assert.equal(fs.statSync(path.join(root, name)).isFile(), true);
     const window = {}; window.top = window; const data = new Map();

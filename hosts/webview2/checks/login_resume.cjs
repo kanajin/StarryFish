@@ -3,8 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const header = fs.readFileSync(path.join(__dirname, '../src/login_resume.h'), 'utf8');
-const source = header.match(/LR"JS\(([\s\S]*?)\)JS"/)[1];
+const source = fs.readFileSync(path.join(__dirname, '../../../app/src/login_channel_visible.js'), 'utf8');
 const prompt = 'ログインするアカウントを選択してください。';
 function run(text, options = {}) {
   const window = {}, top = options.frame ? {} : window;

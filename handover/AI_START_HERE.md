@@ -6,11 +6,11 @@
 
 稳定功能要求分别查阅 [界面需求](../docs/UI_REQUIREMENTS.md)、[安装与卸载需求](../docs/INSTALLATION_REQUIREMENTS.md)、[资料迁移](../docs/PROFILE_TRANSFER.md)、[网络采集](../docs/NETWORK_CAPTURE.md)。有矛盾时先对照当前代码和版本记录，不能拿历史候选描述覆盖现役要求。
 
-Windows 产品入口是 hosts/webview2，共享 app 仍含 Windows 依赖。公开源码没有可用 Linux 产品，不能仅凭目录名称或编译宏推定跨平台。Chrome/Iron 快捷键实验已经停止，继续集成请从仓库内 WebView SDK 开始。
+Windows 产品入口是 hosts/webview2，Linux 和 macOS 宿主分别位于 hosts/linux 和 hosts/macos。三端共用 [app/portable 目标](../hosts/common/README.md)，app 顶层构建仍含 Windows 依赖。Chrome/Iron 快捷键实验已经停止，继续集成请从仓库内 WebView SDK 开始。
 
 保护用户 profile、密码、令牌、Cookie 和代理凭据。排查使用独立虚构资料，不读取私人归档、不操作密码管理器，也不为了补日志重复登录、扩展初始化或游戏操作。保留现有构建目录、依赖缓存、测试资料和运行证据；整理文档不授权删除。
 
-按 Windows 宿主 build.py 构建与验证。记录代码实现、隔离检查、真实用户反馈和公开发布各自的状态。系统调用成功或构建通过不足以证明游戏操作成功。对于尚未验收的组合，写明具体缺口，不扩大已有反馈。
+按对应平台的宿主 build.py 构建与验证。记录代码实现、隔离检查、真实用户反馈和公开发布各自的状态。系统调用成功或构建通过不足以证明游戏操作成功。对于尚未验收的组合，写明具体缺口，不扩大已有反馈。
 
 除非用户明确要求，不推送、不打包、不创建 Release、不安装到用户环境。发布前检查隐私、版本、许可与实际产物身份；不要整目录暂存私人记录或运行资料。
 

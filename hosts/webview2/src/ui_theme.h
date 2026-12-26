@@ -7,6 +7,7 @@
 #include <wrl.h>
 #include <gdiplus.h>
 #include "icon_tabs.h"
+#include "shell_model.h"
 #include "tab_slots.h"
 #include <array>
 #include <filesystem>
@@ -19,10 +20,10 @@ namespace gbrowser::webview {
 enum class UiIcon { None, Profile, Proxy, Tarou, Arcarum, Dual, Copy, Components, More, Arrow, Detach, Close, Minimize, Maximize, Restore, Reload, Plus, Page, Keyboard };
 struct UiPalette { COLORREF background, surface, hover, selected, ink, muted, accent, border; };
 inline UiPalette BluePalette(bool dark) {
-  return dark ? UiPalette{RGB(23,37,64), RGB(32,50,80), RGB(16,29,52), RGB(49,78,119),
-      RGB(226,236,247), RGB(180,199,220), RGB(157,204,242), RGB(102,136,170)} :
-      UiPalette{RGB(226,238,246), RGB(242,247,251), RGB(210,229,242), RGB(192,219,238),
-      RGB(30,57,79), RGB(71,96,117), RGB(36,99,143), RGB(109,145,170)};
+  const auto p = starryfish::shell::BluePalette(dark);
+  const auto rgb = [](uint32_t argb) { return RGB(argb >> 16, argb >> 8, argb); };
+  return {rgb(p.background), rgb(p.surface), rgb(p.hover), rgb(p.selected),
+          rgb(p.ink), rgb(p.muted), rgb(p.accent), rgb(p.border)};
 }
 // A shared, cached native renderer: no web/theme injection and no icon I/O in paint.
 class UiTheme {

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const source = name => fs.readFileSync(path.join(__dirname, '../src', name), 'utf8');
+const source = name => fs.readFileSync(path.join(__dirname, name === 'pane_pointer.js' ? '../src' : '../../../app/src', name), 'utf8');
 const id = 'abcdefghijklmnopabcdefghijklmnop';
 const expected = `chrome-extension://${id}/options.html`;
 function context() {
@@ -139,6 +139,13 @@ check('secondary menu measurement uses verified public submenu geometry and reje
   assert.equal(c.messages.length, 1);
   c.menu(780, 120); assert.equal(c.messages[1], 'gbrowser:submenu:120');
   c.run(); assert.equal(c.messages[2], 'gbrowser:submenu:120'); // Restore remeasures even at unchanged CSS width.
+});
+check('CEF geometry result is numeric and does not require a native message bridge', () => {
+  const c = gameUi(); delete c.state.window.chrome; c.run();
+  c.menu(750, 150);
+  const result = vm.runInContext(source('game_ui.js') + '();', c.state);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), {moba: 64, menu: 150, width: 900});
+  assert.equal(c.messages.length, 0);
 });
 check('bookmark editor stays inside each game viewport after Moba crop and late CSS zoom without mutation loops', () => {
   const c = gameUi(); c.run();

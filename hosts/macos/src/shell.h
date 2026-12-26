@@ -1,0 +1,35 @@
+#pragma once
+#include "local_store.h"
+#include "component_store.h"
+#include "include/cef_app.h"
+#include <string>
+namespace starryfish::mac {
+struct ShellOptions {
+  std::string resources, home, fixture_origin;
+  std::shared_ptr<PrivateDirectory> root, browser_root, cache_root;
+  std::shared_ptr<ProfileStore> profiles;
+  std::shared_ptr<ComponentStore> components;
+  std::array<std::filesystem::path,2> helper_sources;
+  HelperAssets helper_assets;
+  bool smoke = false, smoke_resume = false, smoke_uncertain = false, proxy_setup = false;
+#ifdef STARRYFISH_SHELL_SMOKE
+  bool login_fixture=false;
+  int cleanup_fixture=0;
+  std::filesystem::path cleanup_retry_request;
+  int dual_fixture=0;
+  std::shared_ptr<PrivateDirectory> helper_fixture;
+  bool helpers_installed=false;
+  bool helper_storage_resume=false;
+  bool helper_failure_fixture=false;
+  bool helper_restored_fixture=false;
+#endif
+};
+CefRefPtr<CefApp> MakeShell(ShellOptions options);
+void CloseShell();
+bool ShellNativeEvent(void* event);
+bool ShellRestartRequested();
+bool ShellCleanupRequested();
+bool ShellCleanupCancellationRequested();
+std::filesystem::path ShellCleanupRemnant();
+int ShellExitCode();
+}

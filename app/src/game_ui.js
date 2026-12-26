@@ -2,7 +2,7 @@
 // remote code; only the known public container's numeric left inset leaves it.
 (function installGameUi() {
   if (window !== window.top || location.origin !== 'https://game.granbluefantasy.jp') return;
-  if (window.__gbrowserGameUi) { window.__gbrowserGameUi(); return; }
+  if (window.__gbrowserGameUi) return window.__gbrowserGameUi();
   const send = value => window.chrome?.webview?.postMessage(value);
   let last = -1;
   let lastMenu = -1;
@@ -54,9 +54,13 @@
       }
     }
   };
-  window.__gbrowserGameUi = () => { lastMenu = -1; measure(); };
+  window.__gbrowserGameUi = () => {
+    lastMenu = -1; measure();
+    // CEF reads only these public numeric measurements; WebView2 keeps its messages.
+    return {moba: Math.max(0, last), menu: Math.max(0, lastMenu), width: window.innerWidth};
+  };
   window.addEventListener('resize', () => { lastMenu = -1; measure(); });
   new MutationObserver(measure).observe(document.documentElement, {childList: true, subtree: true,
     attributes: true, attributeFilter: ['style', 'class', 'data-show-menubar-width']});
-  measure();
+  return window.__gbrowserGameUi();
 })

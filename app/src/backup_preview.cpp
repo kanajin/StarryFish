@@ -1,6 +1,6 @@
 #include "backup_preview.h"
 #include "backup_data.h"
-#include "core.h"
+#include "profile_text.h"
 
 namespace gbrowser {
 std::wstring DescribeBackupSummary(const BackupImportSummary& input) {

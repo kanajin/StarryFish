@@ -1,4 +1,5 @@
 #include "backup_capture.h"
+#include "profile_text.h"
 #include <algorithm>
 #include <stdexcept>
 

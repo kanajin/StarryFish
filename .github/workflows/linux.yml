@@ -1,0 +1,66 @@
+name: Linux logic checks
+
+on:
+  push:
+    branches: ['main', 'linux', 'refactor/desktop']
+    paths: &sources
+      - 'VERSION'
+      - 'app/**'
+      - 'hosts/common/**'
+      - 'hosts/linux/**'
+      - '.gitattributes'
+      - '.github/workflows/linux.yml'
+  pull_request:
+    paths: *sources
+  workflow_dispatch:
+    inputs:
+      native_checks:
+        description: 'Also run POSIX fixtures and fetch the pinned CEF SDK for syntax checks'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  logic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Test shared logic and Linux tooling without downloading a browser SDK
+        run: |
+          python3 -B app/portable/build.py test
+          python3 -B hosts/linux/build.py test --portable
+
+  linux-host:
+    # No desktop session, elevation, CEF launch or release work on this runner.
+    if: github.event_name == 'workflow_dispatch' && inputs.native_checks
+    needs: logic
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check prerequisites
+        run: |
+          python3 -B hosts/linux/build.py doctor
+          node --version
+          pkg-config --exists x11 openssl
+      - name: Read JSON and X11 development headers from the distribution package in a temporary directory
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir -p lists/partial
+          apt-get -o Dir::State::lists="$PWD/lists" -o Dir::Cache="$PWD" update
+          apt-get -o Dir::State::lists="$PWD/lists" download nlohmann-json3-dev libxtst-dev libxi-dev libxfixes-dev
+          for file in *.deb; do dpkg-deb --extract "$file" headers; done
+          echo "CPLUS_INCLUDE_PATH=$PWD/headers/usr/include" >> "$GITHUB_ENV"
+      - name: Exercise synthetic XDG, socket, proxy and cache checks
+        run: python3 -B hosts/linux/build.py test --models
+      - name: Type-check Linux adapters against the pinned CEF SDK
+        run: |
+          python3 -B hosts/linux/build.py fetch
+          python3 -B hosts/linux/build.py test --headers

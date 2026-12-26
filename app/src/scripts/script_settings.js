@@ -4,6 +4,7 @@
   const features = ['bookmarks', 'translation'];
   const matches = ['https://game.granbluefantasy.jp/*', 'https://gbf.game.mbga.jp/*'];
   const api = chrome.scripting;
+  if (!api) return; // CEF uses the static content_scripts manifest, without scripting permission.
   let groups;
   let queue = Promise.resolve();
 

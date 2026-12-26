@@ -1,4 +1,5 @@
 #pragma once
+#include "browser_policy.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -12,7 +13,7 @@ class TabSlots {
  public:
   // 4/5 belong to the optional left game and independent Arcarum pane. They
   // never consume an ordinary tab or helper-popup slot.
-  static constexpr size_t kFirst = 6, kCount = 7, kAuxFirst = kFirst + kCount, kAuxCount = 4;
+  static constexpr size_t kFirst = 6, kCount = starryfish::browser::kCompactTabLimit - 1, kAuxFirst = kFirst + kCount, kAuxCount = 4;
   static constexpr size_t kViewCount = kAuxFirst + kAuxCount;
   struct Ticket { size_t index; uint64_t generation; };
   std::optional<Ticket> Reserve() {

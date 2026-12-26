@@ -1,6 +1,9 @@
 #pragma once
 #include "extension_page.h"
+#include "browser_policy.h"
 #include "gbf_policy.h"
+#include "profile_text.h"
+#include "profile_model.h"
 #include <utility>
 
 #include <filesystem>
@@ -47,15 +50,11 @@ class PanelProportion {
   int anchor_ = 0, body_ = 0;
   bool dragging_ = false;
 };
-std::wstring Utf8ToWide(const std::string& text);
-std::string WideToUtf8(const std::wstring& text);
-void ValidateProfileName(const std::wstring& name);
 void RequireSafePath(const std::filesystem::path& path);
 // Conservative broker permission precheck; opens/closes root and existing
 // Cache/Network directories without changing ACLs or reading their contents.
 // Does not prove CEF capability grants, recursive access or storage readiness.
 void RequireProfileAclPreparation(const std::filesystem::path& path);
-bool IsProfileId(const std::string& id);
 // Full raw Windows command line. Main process only; not a CEF child policy.
 // Windows quoting may represent the token, but its decoded spelling is exact.
 bool IsOfflineMainCommandLine(std::wstring_view command_line);
@@ -71,11 +70,8 @@ const std::string& DevelopmentHomeUrl();
 // Inputs/return are visual-order keys, not necessarily browser lifecycle IDs.
 // Pass only positions available for activation; zero means no neighbor.
 int AdjacentTabAfterClose(const std::vector<int>& available, int closed);
-enum class Shortcut {
-  None, Address, NewTab, ReopenTab, CloseTab, CloseWindow, NextTab, PreviousTab, Back, Forward, Reload, ReloadFresh,
-  Find, FindNext, FindPrevious, ZoomIn, ZoomOut, ZoomReset
-};
-Shortcut MatchShortcut(int key, bool control, bool shift, bool alt, bool unsupported_modifier = false);
+using starryfish::browser::Shortcut;
+using starryfish::browser::MatchShortcut;
 // Only the six local actions already permitted as DefaultPageAction.
 const char* NativePageCommandName(Shortcut action);
 enum class OfflineChromeAction {
@@ -256,7 +252,6 @@ class DataRootLock {
   void* handle_ = nullptr;
 };
 
-struct Profile { std::string id; std::wstring name; };
 // Captured from an owned profile before an asynchronous browser request.
 // Runtime identity/global observations must come from CEF, not this value.
 class ProfileContextBinding {

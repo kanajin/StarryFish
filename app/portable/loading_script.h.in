@@ -1,0 +1,4 @@
+#pragma once
+namespace starryfish::browser {
+inline constexpr char kLoadingDisplayScript[] = R"sfloading(@loading_script@)sfloading";
+}

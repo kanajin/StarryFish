@@ -4,6 +4,7 @@
 #include "user_state.h"
 #include "tab_slots.h"
 #include "compact_chrome.h"
+#include "dual_pane_model.h"
 #include <array>
 #include <string_view>
 
@@ -40,8 +41,8 @@ inline int SavedGameWidth(const PaneState& state, unsigned dpi) {
 }
 inline int SecondaryMenuCut(const PaneState& state, unsigned dpi, int game) {
   if (!state.dual || !state.secondary_menu_hidden) return 0;
-  return (std::clamp)(MulDiv(state.secondary_menu_width, static_cast<int>(dpi),
-      static_cast<int>(state.secondary_menu_dpi)), 0, (std::max)(0, game - UiPixels(160, dpi)));
+  return panes::MenuCut(game, MulDiv(state.secondary_menu_width, static_cast<int>(dpi),
+      static_cast<int>(state.secondary_menu_dpi)), UiPixels(160, dpi));
 }
 inline int RetainedGameInset(int inset, std::string_view source) {
   // Exactly the display adapter's origin; Mobage login is not a game viewport.

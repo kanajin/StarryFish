@@ -2,6 +2,9 @@
 #include "backup.h"
 #include <string>
 #include <utility>
+#include <memory>
+
+namespace starryfish::mac { class ProfileStore; }
 
 namespace gbrowser {
 class ProfileStore;
@@ -22,7 +25,9 @@ class NewProfileStage {
   NewProfileStage(NewProfileStage&&) = delete;
   NewProfileStage& operator=(NewProfileStage&&) = delete;
  private:
-  explicit NewProfileStage(std::filesystem::path root) : root_(std::move(root)) {}
+  explicit NewProfileStage(std::filesystem::path root);
+  struct Platform;
+  std::shared_ptr<Platform> platform_;
   struct Entry { std::string path; SensitiveBytes expected; };
   void Seal();
   void CheckIntegrity() const;
@@ -32,5 +37,6 @@ class NewProfileStage {
   bool sealed_ = false;
   mutable bool failed_ = false;
   friend class ProfileStore;
+  friend class starryfish::mac::ProfileStore;
 };
 }  // namespace gbrowser
