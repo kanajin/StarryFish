@@ -289,7 +289,13 @@ void ProfileStore::Rename(const std::string& id, const std::string& name) {
   Find(id); auto next = profiles_; for (auto& p : next) if (p.id == id) p.name = name;
   Save(std::move(next), selected_);
 }
-void ProfileStore::Activate(const std::string& id) { Require(!Find(id).retired); OpenProfile(id); Save(profiles_, id); }
+void ProfileStore::Activate(const std::string& id) {
+  Require(!Find(id).retired);
+  auto profile = OpenProfile(id);
+  const auto required = profile->Read("components.required");
+  if (required) Require(*required=="SF-IMPORT-1\n" && profile->Read("components.verified")==required);
+  Save(profiles_, id);
+}
 void ProfileStore::Retire(const std::string& id) {
   Require(!Find(id).retired && id != selected_); auto next = profiles_;
   for (auto& p : next) if (p.id == id) p.retired = true;

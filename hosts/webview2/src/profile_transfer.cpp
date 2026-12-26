@@ -29,31 +29,31 @@ struct Secret {
   ~Secret() { if (!bytes.empty()) SecureZeroMemory(bytes.data(), bytes.size()); }
 };
 struct File { HANDLE h; ~File() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); } };
-constexpr char kMagic[] = "SFPACK01";
-constexpr size_t kHeader = 8 + 16 + 12 + 16;
+using namespace starryfish::packet;
+static_assert(sizeof(wchar_t) == 2);
 std::string Crypt(const std::string& input, const std::wstring& password, bool encrypt) {
-  Require(password.size() >= 12 && password.size() <= 256);
+  Require(PasswordLength(password.size()));
   Require(encrypt ? (!input.empty() && input.size() <= kMaximumBytes) :
-      (input.size() > kHeader && input.size() <= kMaximumBytes + kHeader && input.compare(0, 8, kMagic, 8) == 0));
+      ValidEnvelope(input));
   std::array<unsigned char, kHeader> header{};
   if (encrypt) {
-    memcpy(header.data(), kMagic, 8);
-    Nt(BCryptGenRandom(nullptr, header.data() + 8, 28, BCRYPT_USE_SYSTEM_PREFERRED_RNG));
+    memcpy(header.data(), kMagic, kSalt);
+    Nt(BCryptGenRandom(nullptr, header.data() + kSalt, 28, BCRYPT_USE_SYSTEM_PREFERRED_RNG));
   } else memcpy(header.data(), input.data(), kHeader);
   Algorithm hash, aes;
   Nt(BCryptOpenAlgorithmProvider(&hash.h, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG));
   Secret key; key.bytes.resize(32);
   Nt(BCryptDeriveKeyPBKDF2(hash.h, reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(password.data())),
-      static_cast<ULONG>(password.size() * sizeof(wchar_t)), header.data() + 8, 16, 600000,
+      static_cast<ULONG>(password.size() * sizeof(wchar_t)), header.data() + kSalt, 16, kIterations,
       key.bytes.data(), 32, 0));
   Nt(BCryptOpenAlgorithmProvider(&aes.h, BCRYPT_AES_ALGORITHM, nullptr, 0));
   Nt(BCryptSetProperty(aes.h, BCRYPT_CHAINING_MODE, reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(BCRYPT_CHAIN_MODE_GCM)),
       sizeof(BCRYPT_CHAIN_MODE_GCM), 0));
   Key cipher; Nt(BCryptGenerateSymmetricKey(aes.h, &cipher.h, nullptr, 0, key.bytes.data(), 32, 0));
   BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO info; BCRYPT_INIT_AUTH_MODE_INFO(info);
-  info.pbNonce = header.data() + 24; info.cbNonce = 12;
-  info.pbTag = header.data() + 36; info.cbTag = 16;
-  info.pbAuthData = header.data(); info.cbAuthData = 24;
+  info.pbNonce = header.data() + kNonce; info.cbNonce = 12;
+  info.pbTag = header.data() + kTag; info.cbTag = 16;
+  info.pbAuthData = header.data(); info.cbAuthData = kNonce;
   const auto count = static_cast<ULONG>(input.size() - (encrypt ? 0 : kHeader));
   std::string output(count, '\0'); ULONG written = 0;
   auto bytes = reinterpret_cast<PUCHAR>(const_cast<char*>(input.data() + (encrypt ? 0 : kHeader)));
@@ -156,7 +156,12 @@ std::string PrepareImport(ProfileCatalogue& profiles, const std::filesystem::pat
     for (auto pair : document.GetNamedObject(L"settings"))
       UserStateFile(target / L"HostSettings" / pair.Key().c_str()).Save(WideToUtf8(std::wstring(pair.Value().GetString())));
     UserStateFile(target / L"proxy-choice.state").Save(WideToUtf8(std::wstring(document.GetNamedString(L"proxy"))));
-    ZeroInitialization zero(target); zero.Prepare(true); zero.Begin();
+    ZeroInitialization zero(target); zero.Prepare(true);
+    // A portable settings-only archive has no ZeroOmega storage. Leave
+    // first setup pending in this newly created profile in that case.
+    const auto omega = document.GetNamedArray(L"extensions").GetObjectAt(0);
+    if (omega.GetNamedObject(L"local").Size() || omega.GetNamedObject(L"sync").Size() ||
+        omega.GetNamedObject(L"page").Size()) zero.Begin();
     return id;
   } catch (...) { try { profiles.Retire(id, previous); } catch (...) {} throw; }
 }

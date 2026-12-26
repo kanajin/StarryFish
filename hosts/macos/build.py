@@ -7,6 +7,7 @@ import io
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -165,6 +166,11 @@ def plist(bundle, executable, identifier, helper=False):
         info['LSUIElement'] = True
     else:
         info['CFBundleIconFile'] = APP_ICON.name
+        # The preview tag is independent of VERSION. A development build
+        # cannot claim to be the last published preview of the same version.
+        tag = re.fullmatch(r'refs/tags/macos-preview-([0-9]{8})', os.environ.get('GITHUB_REF', ''))
+        if tag and executable == 'StarryFish':
+            info['StarryFishPreviewDate'] = tag.group(1)
     with (bundle / 'Contents/Info.plist').open('wb') as out:
         plistlib.dump(info, out)
 
@@ -200,7 +206,10 @@ USER_SCRIPT_ASSETS = ROOT / 'app/src/bundled_assets'
 USER_SCRIPT_ADAPTERS = ROOT / 'app/src/scripts'
 
 
-def user_script_members():
+SCRIPT_BUNDLES = {'Scripts': None, 'ScriptsBookmarks': 'bookmarks', 'ScriptsTranslation': 'translation'}
+
+
+def user_script_members(only=None):
     raw = {}
     for name, digest in ASSET_HASHES.items():
         path = USER_SCRIPT_ASSETS / name
@@ -213,7 +222,7 @@ def user_script_members():
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024*1024:
             raise ValueError('regular bounded script adapter required')
         adapters[path.name] = path.read_bytes()
-    return assemble(raw, adapters, static_registration=True)
+    return assemble(raw, adapters, static_registration=True, only=only)
 
 
 def package_bundle(executable, helper_executable, identifier, extension):
@@ -246,12 +255,13 @@ def package_bundle(executable, helper_executable, identifier, extension):
     (upstream / 'zeroomega.json').write_bytes(original)
     (resources / 'zeroomega/manifest.json').write_bytes(runtime_manifest(original, 'zeroomega'))
     if executable != 'StarryFishP0':
-        scripts = resources / 'Scripts'
-        scripts.mkdir()
-        for name, content in user_script_members().items():
-            (scripts / name).write_bytes(runtime_manifest(content, 'Scripts') if name == 'manifest.json' else content)
-            if name == 'manifest.json':
-                (upstream / 'Scripts.json').write_bytes(content)
+        for folder, only in SCRIPT_BUNDLES.items():
+            scripts = resources / folder
+            scripts.mkdir()
+            for name, content in user_script_members(only).items():
+                (scripts / name).write_bytes(runtime_manifest(content, 'Scripts') if name == 'manifest.json' else content)
+                if name == 'manifest.json':
+                    (upstream / (folder + '.json')).write_bytes(content)
         licenses = resources / 'Licenses'
         licenses.mkdir()
         for name in ('gbf-bookmark-MIT.txt', 'BLHXFY-MIT.txt', 'ZeroOmega-third-party.txt'):

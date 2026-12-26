@@ -59,6 +59,28 @@ def main():
                 return None
             return json.loads(result.stdout)
 
+        def preview(stamp):
+            tag = 'macos-preview-' + stamp
+            page = 'https://github.com/kanajin/StarryFish/releases'
+            names = ['StarryFish-macOS-arm64-preview.' + stamp + '.zip', 'SHA256SUMS.txt']
+            return {'tag_name': tag, 'draft': False, 'html_url': page + '/tag/' + tag,
+                    'assets': [{'name': name, 'state': 'uploaded', 'size': 120, 'digest': 'sha256:' + 'a' * 64,
+                                'browser_download_url': page + '/download/' + tag + '/' + name} for name in names]}
+
+        feed = 'https://api.github.com/repos/kanajin/StarryFish/releases?per_page=30'
+        valid = preview('20261226')
+        mixed = [preview('20261227') | {'draft': True}, preview('20260101'), release(), valid]
+        assert run([step(feed, mixed)], 'preview') == {'stamp': '20261226', 'page': valid['html_url']}
+        for issue in [{'size': 512 * 1024 * 1024 + 1}, {'digest': 'sha256:' + 'A' * 64},
+                      {'digest': 'sha1:' + 'a' * 40}, {'digest': 1}]:
+            bad = valid | {'assets': [valid['assets'][0] | issue, valid['assets'][1]]}
+            run([step(feed, [bad])], 'preview', reject=True)
+        for bad in [release(), valid | {'assets': valid['assets'][:1]}, valid | {'assets': valid['assets'] * 2},
+                    valid | {'html_url': 'https://example.invalid/'},
+                    valid | {'assets': [valid['assets'][0] | {'browser_download_url': 'https://example.invalid/'},
+                                       valid['assets'][1]]}]:
+            run([step(feed, [bad])], 'preview', reject=True)
+
         for role in REPOS:
             meta = release(role)
             result = run([step(api(role) + '/releases/latest', meta)], role)
@@ -139,6 +161,35 @@ def main():
         assert run(steps, 'download', state) == record
         assert before == {str(p.relative_to(state)):p.read_bytes() for p in state.rglob('*') if p.is_file()}
         store('inspect')
+        # A version check against the current release must not request a ZIP.
+        assert run(steps[:1], 'update', state) == {'current': True}
+        assert before == {str(p.relative_to(state)):p.read_bytes() for p in state.rglob('*') if p.is_file()}
+        tarou_next = members('tarou')
+        manifest = json.loads(tarou_next['manifest.json'])
+        manifest['version'] = '1.10.0'
+        tarou_next['manifest.json'] = json.dumps(manifest).encode()
+        upgrade = work / 'tarou-next.zip'
+        upgrade.write_bytes(archive({'Chrome-Extension-Tarou/' + k: v for k, v in tarou_next.items()}))
+        newer = json.loads(json.dumps(meta).replace('v1.2.3', 'v1.10.0'))
+        asset = newer['assets'][0]
+        asset['size'] = upgrade.stat().st_size
+        asset['digest'] = 'sha256:' + hashlib.sha256(upgrade.read_bytes()).hexdigest()
+        update = [step(api('tarou') + '/releases/latest', newer),
+                  step(asset['browser_download_url'], file=str(upgrade), limit=ZIP_LIMIT)]
+        run([update[0], steps[1] | {'url': update[1]['url']}], 'update', state, reject=True)
+        assert before == {str(p.relative_to(state)):p.read_bytes() for p in state.rglob('*') if p.is_file()}
+        record = run(update, 'update', state)
+        assert [entry['role'] for entry in record['helpers']] == ['tarou']
+        assert (current / 'tarou.zip').read_bytes() == files['tarou'].read_bytes()
+        run(update, 'update', state, reject=True)
+        store('apply')
+        assert (current / 'tarou.zip').read_bytes() == upgrade.read_bytes()
+        assert (current / 'arcarum-dungeon.zip').read_bytes() == files['arcarum-dungeon'].read_bytes()
+        assert run(steps[:1], 'update', state) == {'current': True}
+        store('restore')
+        store('apply')
+        for role in files:
+            assert (current / (role + '.zip')).read_bytes() == files[role].read_bytes()
         (current / 'source.json').write_text('{}')
         store('inspect', reject=True)
     print(f'PASS {count} upstream selection, metadata, archive identity and retained-generation cases')

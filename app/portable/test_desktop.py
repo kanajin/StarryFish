@@ -130,6 +130,26 @@ class ExtensionInputs(unittest.TestCase):
         for group in mac['content_scripts']:
             self.assertEqual(group['matches'], ['https://game.granbluefantasy.jp/*', 'https://gbf.game.mbga.jp/*'])
 
+    def test_static_feature_selection(self):
+        complete = assemble(self.raw, self.adapters, static_registration=True)
+        groups = json.loads(complete['script_groups.json'])
+        for feature in groups:
+            files = assemble(self.raw, self.adapters, static_registration=True, only=feature)
+            manifest = json.loads(files.pop('manifest.json'))
+            self.assertCountEqual([group['js'] for group in groups[feature]],
+                                  [group['js'] for group in manifest['content_scripts']])
+            required = {name for group in groups[feature] for name in group['js']}
+            if feature == 'translation':
+                required.update({'worker.js', 'script_settings.js', 'request_policy.js'})
+                self.assertEqual(manifest['permissions'], ['declarativeNetRequestWithHostAccess'])
+            else:
+                self.assertTrue({'background', 'host_permissions', 'permissions'}.isdisjoint(manifest))
+            self.assertEqual(files, {name: complete[name] for name in required})
+        with self.assertRaises(ValueError):
+            assemble(self.raw, self.adapters, static_registration=True, only='any')
+        with self.assertRaises(ValueError):
+            assemble(self.raw, self.adapters, only='bookmarks')
+
     def test_invalid_content_cannot_enter_either_host(self):
         groups = json.loads(self.adapters['script_groups.json'])
         groups['translation'][0]['id'] = groups['bookmarks'][0]['id']

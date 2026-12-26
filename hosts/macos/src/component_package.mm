@@ -1,3 +1,4 @@
+#include "extension_version.h"
 #import <Foundation/Foundation.h>
 #include "component_package.h"
 #include "checked_json.h"
@@ -134,7 +135,7 @@ std::string Manifest(const std::map<std::string,std::string>& files,HelperRole r
   Keys(m,{"manifest_version","name","version","description","icons","permissions","optional_permissions","host_permissions","optional_host_permissions","background","content_scripts","web_accessible_resources","action","minimum_chrome_version","author","short_name","version_name","homepage_url","default_locale"});
   id mv=m[@"manifest_version"];Need([mv isKindOfClass:[NSNumber class]] && CFGetTypeID((__bridge CFTypeRef)mv)!=CFBooleanGetTypeID() && !CFNumberIsFloatType((__bridge CFNumberRef)mv) && [mv longLongValue]==3);
   const bool tarou=role==HelperRole::Tarou;Need(Text(m[@"name"])==(tarou?"Tarou":"arcarum-dungeon"));const auto version=Text(m[@"version"]);Need(!version.empty() && version.size()<=23);
-  size_t start=0,parts=0;bool positive=false;for(;;){const auto end=version.find('.',start);const auto part=version.substr(start,end-start);Need(++parts<=4 && !part.empty() && part.size()<=5 && (part.size()==1 || part[0]!='0') && part.find_first_not_of("0123456789")==part.npos);const auto n=std::stoul(part);Need(n<=65535);positive|=n>0;if(end==version.npos)break;start=end+1;}Need(positive);
+  Need(browser::ParseExtensionVersion(version).has_value());
   std::set<std::string> permissions={"storage","tabs","scripting"},hosts={"*://*.granbluefantasy.jp/*","*://gbf.game.mbga.jp/*","*://*.akamaized.net/*"},matches={"*://*.granbluefantasy.jp/*","*://gbf.game.mbga.jp/*"};
   if(tarou){permissions.insert({"unlimitedStorage","notifications","debugger","webRequest","contextMenus","sidePanel"});hosts.insert("*://localhost/*");matches.insert("*://localhost/*");}else permissions.insert("windows");
   for(NSString* key in @[@"permissions",@"optional_permissions"])Scope(m[key],permissions);

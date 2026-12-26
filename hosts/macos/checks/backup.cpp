@@ -1,4 +1,6 @@
 #include "backup.h"
+#include "../src/profile_archive.h"
+#include "profile_packet_fixture.h"
 #include "backup_crypto.h"
 #include "backup_envelope_contract.h"
 #include "backup_data_contract.h"
@@ -11,6 +13,18 @@ int main(int argc,char** argv){
   try{
     if(argc==1){
       checks::BackupEnvelopeContract([](bool value){if(!value)throw std::runtime_error("contract failed");});
+      namespace sample = starryfish::fixture;
+      const auto* raw = reinterpret_cast<const uint8_t*>(sample::passphrase);
+      SensitiveBytes phrase(BackupBytes(raw, raw + sizeof(sample::passphrase) - 2));
+      BackupBytes packet(std::begin(sample::archive), std::end(sample::archive));
+      auto plain = OpenProfilePacket(packet, phrase);
+      if (std::string(plain.bytes().begin(), plain.bytes().end()) != sample::cleartext) return 1;
+      auto saved = SealProfile(plain, phrase);
+      if (saved == packet || OpenProfilePacket(saved, phrase).bytes() != plain.bytes()) return 1;
+      for (size_t index : {size_t(0), size_t(8), size_t(24), size_t(36), packet.size()-1}) {
+        auto damaged = packet; damaged[index] ^= 1;
+        try { OpenProfilePacket(damaged, phrase); return 1; } catch (const std::runtime_error&) {}
+      }
       size_t check=0;
       checks::BackupDataContract([&](bool value){++check;if(!value)throw std::runtime_error("data contract failed at check "+std::to_string(check));});
       std::array<uint8_t,32> value;value.fill(0xaa);backup_crypto::Erase(value.data(),value.size());

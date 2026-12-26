@@ -23,7 +23,7 @@ template <typename F> void Reject(F function) {
 int main() {
   using namespace starryfish::linux_host;
   for (unsigned i = 0; i < 32; ++i) {
-    const PagePreferences features{bool(i & 1), bool(i & 2), bool(i & 4), bool(i & 8), bool(i & 16)};
+    const PagePreferences features{bool(i & 1), bool(i & 2), bool(i & 4), {bool(i & 8), bool(i & 16)}};
     const auto bytes = features.Encode();
     auto decoded = PagePreferences::Decode(bytes);
     Check(decoded && decoded->Encode() == bytes);

@@ -1,4 +1,5 @@
 #include "browser_update.h"
+#include "update_asset.h"
 #include "core.h"
 #include "directory_pin.h"
 #include "file_digest.h"
@@ -70,9 +71,7 @@ std::string DecodeBrowserUpdateIdentity(const std::filesystem::path& root, BYTE*
   std::unique_ptr<BYTE, decltype(&LocalFree)> held(plain.pbData, LocalFree);
   Require(plain.cbData == 64);
   std::string digest(reinterpret_cast<char*>(plain.pbData), plain.cbData);
-  Require(std::all_of(digest.begin(), digest.end(), [](char c) {
-    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-  }));
+  Require(starryfish::update::IsSha256(digest));
   return digest;
 }
 

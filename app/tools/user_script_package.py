@@ -30,7 +30,7 @@ PAGE_SCRIPTS = {
 }
 
 
-def assemble(raw, adapters, *, static_registration=False):
+def assemble(raw, adapters, *, static_registration=False, only=None):
     if set(raw) != set(ASSET_HASHES) or any(type(raw[name]) is not bytes or
             hashlib.sha256(raw[name]).hexdigest() != digest for name, digest in ASSET_HASHES.items()):
         raise ValueError('fixed user script identity changed')
@@ -65,6 +65,12 @@ def assemble(raw, adapters, *, static_registration=False):
                   'status.html', 'status.js', *[name for group in scripts for name in group['js']]]
     if not all(name in members for name in references):
         raise ValueError('script manifest references an absent file')
+    if only is not None:
+        # Always validate the complete source before choosing a static subset.
+        # Empty selection is handled by the host by omitting the extension.
+        if not static_registration or only not in groups:
+            raise ValueError('invalid fixed script selection')
+        scripts = groups[only]
     if static_registration:
         # macOS CEF has no WebView2 settings/registration handshake. Keep
         # document_start registration and the previous permissions, using
@@ -72,6 +78,15 @@ def assemble(raw, adapters, *, static_registration=False):
         matches = ['https://game.granbluefantasy.jp/*', 'https://gbf.game.mbga.jp/*']
         manifest['permissions'] = ['declarativeNetRequestWithHostAccess']
         manifest['host_permissions'] = [p for p in manifest['host_permissions'] if p not in matches]
+        if only is not None:
+            files = {name for group in scripts for name in group['js']}
+            if only == 'translation':
+                files.update((manifest['background']['service_worker'], 'request_policy.js', 'script_settings.js'))
+            else:
+                # Bookmarks alone require neither a worker nor network access.
+                for field in ('background', 'permissions', 'host_permissions'):
+                    del manifest[field]
+            members = {name: members[name] for name in sorted(files)}
         manifest['content_scripts'] = [
             {'matches': matches, 'js': group['js'], 'run_at': group['runAt'], 'world': group['world']}
             for group in sorted(scripts, key=lambda g: (g['runAt'] != 'document_start', g['world'] != 'ISOLATED'))]

@@ -23,6 +23,8 @@ class ComponentStore {
   // grants loading rights or replaces the archive/runtime validation.
   // An identical validated pair and provenance leaves the current state intact.
   void PrepareArchiveBytes(const std::array<std::string,2>& archives,const std::string& source_record={});
+  std::string InstalledTarouVersion() const;
+  void PrepareTarouUpdate(const std::string& archive, const std::string& source_record);
   std::optional<std::array<std::string,2>> PreviousVersions() const;
   // Prepare a verified retained pair; replacement still requires a full restart.
   void PreparePreviousPair();

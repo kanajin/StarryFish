@@ -1,5 +1,7 @@
 #import <Cocoa/Cocoa.h>
 #include "shell.h"
+#include "profile_transfer.h"
+#include "product_update.h"
 #include "data_cleanup.h"
 #ifdef STARRYFISH_SHELL_SMOKE
 #include "../checks/fixture_fingerprint.h"
@@ -33,7 +35,8 @@ int main(int argc, char** argv) {
   umask(0077);
   @autoreleasepool {
 #ifndef STARRYFISH_SHELL_SMOKE
-    // CLI mode must return before opening a profile, loading CEF or creating NSApplication.
+    if (argc==2 && std::strcmp(argv[1],"--export-closed-settings")==0) return InteractiveExportReader();
+    // MCP mode must return before opening a profile, loading CEF or creating NSApplication.
     if(argc==4 && std::strcmp(argv[1],"--capture-mcp")==0 && std::strcmp(argv[2],"--browser-pid")==0) {
       int pid=0;const auto end=argv[3]+std::strlen(argv[3]);
       const auto parsed=std::from_chars(argv[3],end,pid);
@@ -147,6 +150,9 @@ int main(int argc, char** argv) {
       options.browser_root = std::make_shared<PrivateDirectory>(options.profiles->OpenProfile(options.profiles->selected())->path() / "Browser");
       try { EnsureBundledExtensionIdentity(*options.profiles->OpenProfile(options.profiles->selected())); }
       catch (...) { std::cerr<<"StarryFish: extension identity is missing or unverified; legacy browser data retained; migration or recovery required\n"; throw; }
+      const auto selected = options.profiles->OpenProfile(options.profiles->selected());
+      options.settings_root = SettingsDirectory(options.root, selected);
+      options.scripts.Load(selected);
       options.proxy_setup = PrepareProxySetup(options.profiles->OpenProfile(options.profiles->selected()), options.browser_root->Empty());
       options.resources = [[[NSBundle mainBundle] resourcePath] UTF8String];
     } catch (...) {
@@ -256,6 +262,26 @@ int main(int argc, char** argv) {
       [alert runModal];return removed.complete?0:2;
     }
     options = {};
+    // No running CEF instance or profile catalogue lock during the exchange.
+    if (auto request = TakeShellExport(); request && !result && restart) {
+      bool exported = false;
+      try { exported = RunExportReader(*request); } catch (...) {}
+      if (!exported) {
+        auto alert = [[[NSAlert alloc] init] autorelease];
+        alert.messageText = @"加密导出未完成";
+        alert.informativeText = @"请检查密码、文件位置和组件存储是否可用。原资料已保留，关闭提示后将重新打开浏览器。";
+        [alert runModal];
+      }
+    }
+    auto update = TakeShellUpdate();
+    if (update && !result && !restart) {
+      if (InstallAndReopen(update)) return 0;
+      auto alert = [[[NSAlert alloc] init] autorelease];
+      alert.messageText = @"无法完成更新或重新打开应用";
+      alert.informativeText = @"请检查应用目录和旁边的 StarryFish Backup 文件夹。应用资料未被替换。";
+      [alert runModal];
+      return 4;
+    }
     if (restart) {
       const char* executable = [[[NSBundle mainBundle] executablePath] fileSystemRepresentation];
       char* arguments[] = {const_cast<char*>(executable), nullptr}; pid_t child = 0;

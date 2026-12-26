@@ -1,3 +1,5 @@
+#include "extension_version.h"
+#include "update_asset.h"
 #import <Foundation/Foundation.h>
 #include "helper_download.h"
 #include "checked_json.h"
@@ -28,6 +30,53 @@ HelperSource Snapshot(const std::string& repository,const HelperFetch& fetch){
   return {repository,"DEVELOPMENT_CODE_SNAPSHOT",commit,commit,"https://codeload.github.com/"+repository+"/zip/"+commit,"",0};
 }
 }
+MacPreview LatestMacPreview(const HelperFetch& fetch) {
+  @autoreleasepool {
+    const std::string releases = "https://github.com/kanajin/StarryFish/releases";
+    id entries = CheckedJson(fetch("https://api.github.com/repos/kanajin/StarryFish/releases?per_page=30",
+                                           1024*1024), 1024*1024);
+    Need([entries isKindOfClass:[NSArray class]] && [entries count] <= 30);
+    MacPreview latest;
+    for (id entry in entries) {
+      auto item = Object(entry);
+      if (!False(item[@"draft"])) continue;
+      const auto tag = Text(item[@"tag_name"]);
+      if (!Match(tag, "macos-preview-[0-9]{8}")) continue;
+      const auto stamp = tag.substr(tag.size()-8);
+      const auto page = releases + "/tag/" + tag;
+      Need(Text(item[@"html_url"]) == page);
+      id assets = item[@"assets"];
+      Need([assets isKindOfClass:[NSArray class]] && [assets count] <= 64);
+      const auto zip = "StarryFish-macOS-arm64-preview." + stamp + ".zip";
+      MacPreview candidate{stamp, page, {}, 0};
+      int packages = 0, checksums = 0;
+      for (id value in assets) {
+        auto asset = Object(value);
+        const auto name = Text(asset[@"name"]);
+        if (name != zip && name != "SHA256SUMS.txt") continue;
+        Need(Text(asset[@"state"]) == "uploaded" && Integer(asset[@"size"]) > 0 &&
+             Text(asset[@"browser_download_url"]) == releases + "/download/" + tag + "/" + name);
+        if (name == zip) {
+          ++packages;
+          candidate.size = static_cast<size_t>(Integer(asset[@"size"]));
+          Need(candidate.size <= update::kPackageLimit);
+          if (asset[@"digest"] && asset[@"digest"] != [NSNull null]) {
+            const auto value = Text(asset[@"digest"]);
+            Need(value.starts_with("sha256:") && update::IsSha256(value.substr(7)));
+            candidate.digest = value.substr(7);
+          }
+        } else {
+          Need(Integer(asset[@"size"]) <= 4096);
+          ++checksums;
+        }
+      }
+      Need(packages == 1 && checksums == 1);
+      if (stamp > latest.stamp) latest = candidate;
+    }
+    Need(!latest.stamp.empty());
+    return latest;
+  }
+}
 HelperSource ResolveHelperSource(HelperRole role,const HelperFetch& fetch){
   const auto repository=Repository(role);NSDictionary* meta=nil;
   try{meta=Metadata("https://api.github.com/repos/"+repository+"/releases/latest",fetch);}
@@ -46,11 +95,18 @@ HelperSource ResolveHelperSource(HelperRole role,const HelperFetch& fetch){
   std::string hash;id digest=chosen[@"digest"];if(digest && digest!=[NSNull null]){hash=Text(digest);Need(Match(hash,"sha256:[0-9a-f]{64}"));hash.erase(0,7);}
   return {repository,"RELEASE_ASSET",tag,"",url,hash,static_cast<size_t>(size)};
 }
-DownloadedHelpers DownloadLatestHelpers(const HelperFetch& fetch){
+DownloadedHelpers DownloadLatestHelpers(const HelperFetch& fetch, const std::string& installed_tarou){
   @autoreleasepool {
     DownloadedHelpers result;auto records=[NSMutableArray array];
-    for(size_t i=0;i<2;++i){
+    const bool update = !installed_tarou.empty();
+    for(size_t i=0;i<(update ? 1u : 2u);++i){
       const auto role=i==0?HelperRole::Tarou:HelperRole::Arcarum;const auto source=ResolveHelperSource(role,fetch);
+      if (update) {
+        const auto installed = browser::ParseExtensionVersion(installed_tarou);
+        const auto offered = browser::ParseExtensionVersion(source.tag.substr(source.tag[0]=='v' ? 1 : 0));
+        Need(source.kind=="RELEASE_ASSET" && installed && offered);
+        if (*offered <= *installed) return result;
+      }
       auto& raw=result.archives[i];raw=fetch(source.url,kHelperDownloadLimit);
       Need(raw.size()>=22 && raw.size()<=kHelperDownloadLimit && (!source.size || raw.size()==source.size));
       const auto hash=HelperDigest(raw);Need(source.sha256.empty() || hash==source.sha256);

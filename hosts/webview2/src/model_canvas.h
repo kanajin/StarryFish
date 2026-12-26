@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include "model_canvas_policy.h"
 #include <wincodec.h>
 #include <wrl.h>
 #include <WebView2.h>
@@ -15,21 +16,20 @@ using Microsoft::WRL::ComPtr;
 
 // Version 2 is the physical pixel layout of the training canvas. Each renderer
 // gets its own stable CSS viewport, even if its host window is much smaller.
-inline constexpr int Width = 1504, Height = 1980, Stride = Width * 4;
-inline constexpr double Scale = 1.5;
+using starryfish::model::Width;
+using starryfish::model::Height;
+using starryfish::model::Stride;
+using starryfish::model::Scale;
 inline constexpr size_t Bytes = 16 + static_cast<size_t>(Stride) * Height;
 inline constexpr UINT Capture = 2004;
 struct Plane { RECT bounds; WICRect source; POINT dest; };
-inline constexpr Plane Planes[] = {
-    {{-96,0,853,1981},{96,0,853,1978},{1,2}},
-    {{0,0,570,1921},{0,0,570,1918},{863,62}}};
+constexpr Plane MakePlane(starryfish::model::View view) {
+  return {{-view.crop, 0, view.width-view.crop, view.height},
+          {view.crop, 0, view.copy_width, view.copy_height}, {view.left, view.top}};
+}
+inline constexpr Plane Planes[] = {MakePlane(starryfish::model::Game), MakePlane(starryfish::model::Tarou)};
 inline bool GamePoint(POINT pt, double& x, double& y) {
-  const auto& p = Planes[0];
-  pt.x -= p.dest.x; pt.y -= p.dest.y;
-  if (pt.x < 0 || pt.y < 0 || pt.x >= p.source.Width || pt.y >= p.source.Height) return false;
-  x = (pt.x + p.source.X) / Scale;
-  y = (pt.y + p.source.Y) / Scale;
-  return true;
+  return starryfish::model::GamePoint(pt.x, pt.y, x, y);
 }
 
 class Viewport {

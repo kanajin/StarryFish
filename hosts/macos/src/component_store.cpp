@@ -1,3 +1,4 @@
+#include "extension_version.h"
 #include "component_store.h"
 #include <algorithm>
 #include <cerrno>
@@ -105,6 +106,24 @@ std::array<std::filesystem::path,2> ComponentStore::CurrentPaths(HelperAssets* a
   if(assets)*assets={};
   Verify();if(!selection_->bytes()){Need(!Exists(*root_,"Current"));return {};}
   HelperAssets checked;VerifyPair(std::make_shared<PrivateDirectory>(root_->path()/"Current"),*selection_->bytes(),&checked);Verify();if(assets)*assets=std::move(checked);return {root_->path()/"Current/tarou",root_->path()/"Current/arcarum-dungeon"};
+}
+std::string ComponentStore::InstalledTarouVersion() const {
+  Need(!pending() && !CurrentPaths()[0].empty());
+  return Decode(*selection_->bytes()).roles[0].version;
+}
+void ComponentStore::PrepareTarouUpdate(const std::string& archive, const std::string& source_record) {
+  const auto installed = browser::ParseExtensionVersion(InstalledTarouVersion());
+  const auto next = browser::ParseExtensionVersion(InspectHelperArchive(archive, HelperRole::Tarou).version);
+  Need(installed && next && *next > *installed && !source_record.empty());
+  // Stage an ordinary pair so that existing recovery, path identity and rollback
+  // apply unchanged. The other helper must match the selected generation exactly.
+  const auto current = Decode(*selection_->bytes());
+  PrivateDirectory directory(root_->path()/"Current");
+  const auto other = Read(directory, "arcarum-dungeon.zip", ArchiveLimit);
+  Need(HelperDigest(other) == current.roles[1].archive);
+  const auto retained = InspectHelperArchive(other, HelperRole::Arcarum);
+  Need(retained.tree_sha256 == current.roles[1].tree && retained.version == current.roles[1].version);
+  PrepareArchiveBytes({archive, other}, source_record);
 }
 void ComponentStore::PrepareLocalPair(const std::array<std::filesystem::path,2>& archives){
   Verify();Need(!pending());CurrentPaths();

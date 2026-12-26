@@ -1,5 +1,7 @@
 #include "backup.h"
 #include "backup_crypto.h"
+#include "profile_archive.h"
+#include "profile_packet.h"
 #include "local_store.h"
 #include <algorithm>
 #include <array>
@@ -56,8 +58,8 @@ void Named(const PrivateDirectory& parent, const std::string& name, const struct
       S_ISREG(current.st_mode) && current.st_nlink == 1, "Backup file identity changed");
   Same(held, current);
 }
-void SavePacket(const fs::path& target, const BackupBytes& packet) {
-  Require(packet.size() >= 69 && packet.size() <= kBackupPayloadLimit + 68, "Encrypted backup length is invalid");
+void SavePacket(const fs::path& target, const BackupBytes& packet, size_t header=68, size_t limit=kBackupPayloadLimit) {
+  Require(packet.size() > header && packet.size() <= limit + header, "Encrypted backup length is invalid");
   auto parent = Parent(target); const auto leaf = target.filename().native(); Missing(*parent, leaf);
   std::array<uint8_t, 16> random{}; backup_crypto::Random(random.data(), random.size());
   std::string stage = "gbrowser-file-";
@@ -107,13 +109,13 @@ void PreparedBackupWrite::Save() {
   } erase{envelope_};
   const auto target = ValidateBackupDestination(destination_); SavePacket(target, envelope_.bytes());
 }
-SensitiveBytes LoadBackupFile(const fs::path& source, const SensitiveBytes& password) {
-  ValidateBackupPassword(password);
+static SensitiveBytes ReadPacket(const fs::path& source, const SensitiveBytes& password, size_t header, size_t limit,
+                                 SensitiveBytes (*open_packet)(const BackupBytes&, const SensitiveBytes&)) {
   auto parent = Parent(source); const auto leaf = source.filename().native();
   File file(openat(parent->fd(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
   const auto before = Regular(file.fd);
   Require(!flock(file.fd, LOCK_SH | LOCK_NB), "Backup is in use");
-  Require(before.st_size >= 69 && before.st_size <= static_cast<off_t>(kBackupPayloadLimit + 68), "Backup file length is invalid");
+  Require(before.st_size > static_cast<off_t>(header) && before.st_size <= static_cast<off_t>(limit + header), "Backup file length is invalid");
   Named(*parent, leaf, before);
   BackupBytes packet(static_cast<size_t>(before.st_size)); size_t offset = 0;
   while (offset < packet.size()) {
@@ -122,7 +124,19 @@ SensitiveBytes LoadBackupFile(const fs::path& source, const SensitiveBytes& pass
     Require(count > 0, "Cannot read complete backup"); offset += count;
   }
   Same(before, Regular(file.fd)); Named(*parent, leaf, before);
-  auto result = OpenBackup(packet, password);
+  auto result = open_packet(packet, password);
   Same(before, Regular(file.fd)); Named(*parent, leaf, before); return result;
+}
+SensitiveBytes LoadBackupFile(const fs::path& source, const SensitiveBytes& password) {
+  ValidateBackupPassword(password);
+  return ReadPacket(source, password, 68, kBackupPayloadLimit, OpenBackup);
+}
+void WriteProfileArchive(const fs::path& target, const SensitiveBytes& data, const SensitiveBytes& password) {
+  using namespace starryfish::packet;
+  SavePacket(ValidateBackupDestination(target), SealProfile(data, password), kHeader, kMaximumBytes);
+}
+SensitiveBytes ReadProfileArchive(const fs::path& source, const SensitiveBytes& password) {
+  using namespace starryfish::packet;
+  return ReadPacket(source, password, kHeader, kMaximumBytes, OpenProfilePacket);
 }
 }

@@ -1,15 +1,9 @@
 #include "shortcut_dialog.h"
 #include "core.h"
+#include "game_key_catalog.h"
 
 namespace gbrowser::webview {
 namespace {
-constexpr const wchar_t* labels[]{L"打开 1 号位角色", L"打开 2 号位角色", L"打开 3 号位角色", L"打开 4 号位角色",
-    L"刷新当前游戏页", L"战斗 Back", L"Quick 召唤", L"打开召唤石面板",
-    L"点击第 1 个技能", L"点击第 2 个技能", L"点击第 3 个技能", L"点击第 4 个技能",
-    L"治疗药水（绿色）", L"群体回复药水（蓝色）", L"回复药（Elixir）",
-    L"打开回复道具", L"攻击 / 取消攻击", L"FC（含 OK 确认）", L"奥义发动 / 温存", L"打开战斗 Menu", L"活动药水 1", L"活动药水 2", L"活动药水 3"};
-int Group(size_t i) { return i<4 ? 1 : i>=8&&i<12 ? 2 : (i>=12&&i<15)||i>=20 ? 3 : 0; }
-constexpr const wchar_t* group_names[]{L"通用操作",L"角色选择",L"角色技能",L"回复道具"};
 std::wstring KeyName(unsigned key) {
   if (!key) return L"未绑定";
   if (key == VK_SHIFT) return L"Shift";
@@ -54,10 +48,10 @@ void ShortcutDialog::Open(HWND owner, characters::Bindings keys, bool enabled) {
     };
     toggle_ = make(L"BUTTON", L"", 100, BS_OWNERDRAW | WS_TABSTOP);
     hint_ = make(L"STATIC", L"1–4 切换角色，QWER 点击技能；道具界面用数字键。\n点击键位录入单键；Fn / 组合键不支持。", 0, 0);
-    for (size_t i=0;i<groups_.size();++i) groups_[i]=make(L"BUTTON",group_names[i],110+static_cast<int>(i),BS_OWNERDRAW|WS_TABSTOP);
+    for (size_t i=0;i<groups_.size();++i) groups_[i]=make(L"BUTTON",Utf8ToWide(characters::kGroupNames[i]).c_str(),110+static_cast<int>(i),BS_OWNERDRAW|WS_TABSTOP);
     for (size_t i = 0; i < keys_.size(); ++i) {
       switches_[i] = make(L"BUTTON", L"", 400 + static_cast<int>(i), BS_OWNERDRAW | WS_TABSTOP);
-      labels_[i] = make(L"STATIC", labels[i], 0, 0);
+      labels_[i] = make(L"STATIC", Utf8ToWide(characters::kActionNames[i]).c_str(), 0, 0);
       keys_buttons_[i] = make(L"BUTTON", L"", 200 + static_cast<int>(i), BS_OWNERDRAW | WS_TABSTOP);
       clear_[i] = make(L"BUTTON", L"清除", 300 + static_cast<int>(i), BS_OWNERDRAW | WS_TABSTOP);
     }
@@ -86,7 +80,7 @@ void ShortcutDialog::Layout() {
   for (size_t i=0;i<groups_.size();++i) move(groups_[i],20+static_cast<int>(i)*142,120,px(132),32);
   int row=0;
   for (size_t i=0;i<keys_.size();++i) {
-    const bool show=Group(i)==group_;
+    const bool show=characters::BindingGroup(i)==group_;
     for (HWND h : {labels_[i],keys_buttons_[i],clear_[i],switches_[i]}) ShowWindow(h,show?SW_SHOW:SW_HIDE);
     if (!show) continue;
     const int y=172+row++*38;
@@ -102,7 +96,7 @@ void ShortcutDialog::Refresh() {
     SetWindowTextW(switches_[i], keys_.enabled[i] ? L"开" : L"关");
     SetWindowTextW(keys_buttons_[i], capture_ == static_cast<int>(i) ? L"请按一个键…" : KeyName(keys_[i]).c_str());
   }
-  for (size_t i=0;i<groups_.size();++i) SetWindowTextW(groups_[i], (std::wstring(group_==static_cast<int>(i)?L"● ":L"")+group_names[i]).c_str());
+  for (size_t i=0;i<groups_.size();++i) SetWindowTextW(groups_[i], (std::wstring(group_==static_cast<int>(i)?L"● ":L"")+Utf8ToWide(characters::kGroupNames[i])).c_str());
   InvalidateRect(window_, nullptr, TRUE);
 }
 void ShortcutDialog::Action(int id) {
@@ -129,7 +123,7 @@ void ShortcutDialog::Record(unsigned key) {
   if (!characters::AllowedKey(key)) { SetWindowTextW(hint_, L"这个键无法绑定。请选择键盘上的另一个单键。"); return; }
   const auto existing = characters::Conflict(keys_,static_cast<size_t>(capture_),key);
   if (existing >= 0) {
-    SetWindowTextW(hint_, (std::wstring(L"同一界面按键已用于「") + labels[existing] + L"」。请改键或关闭冲突项。").c_str()); return;
+    SetWindowTextW(hint_, (std::wstring(L"同一界面按键已用于「") + Utf8ToWide(characters::kActionNames[existing]) + L"」。请改键或关闭冲突项。").c_str()); return;
   }
   keys_[static_cast<size_t>(capture_)] = key; capture_ = -1;
   SetWindowTextW(hint_, L"已录入。点击保存后生效；键位会保留到下次启动。\n总开关及每项开关会保留到下次启动。"); Refresh();

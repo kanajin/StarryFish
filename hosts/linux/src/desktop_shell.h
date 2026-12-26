@@ -10,6 +10,7 @@ namespace starryfish::linux_host {
 class CacheRouter;
 class DesktopShell : public virtual CefBaseRefCounted {
  public:
+  virtual void BrowserFocused(CefRefPtr<CefBrowser> browser) = 0;
   virtual bool GameKey(CefRefPtr<CefBrowser> browser, const CefKeyEvent& event) = 0;
   virtual bool Popup(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int popup,
                      const std::string& target, const std::string& name, bool gesture, CefRefPtr<CefClient>& client) = 0;

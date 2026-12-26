@@ -222,7 +222,7 @@ class Host {
     if (std::filesystem::exists(data_ / L"HostSettings")) settings_root_ = directories_.Tree(data_ / L"HostSettings");
     proxy_preference_ = std::make_unique<gbrowser::webview::ProxyPreference>(data_);
     { gbrowser::webview::UserStateFile overlay(settings_root_ / L"skill-overlay.state");
-      skill_enabled_ = overlay.bytes() && *overlay.bytes() == "ON\n"; }
+      skill_enabled_ = overlay.bytes() && starryfish::browser::DecodeSkillOverlay(*overlay.bytes()).value_or(false); }
     phase_ = L"读取全局窗口布局";
     try {
       shortcut_file_ = std::make_unique<gbrowser::webview::UserStateFile>(settings_root_ / L"shortcut-keys.state");
@@ -2926,7 +2926,7 @@ class Host {
     put(L"appearance.state", EncodeDarkAppearance(theme_.dark()));
     put(L"layout-choice.state", EncodeBrowserLayout(browser_layout_)); put(L"loading-display.state", EncodeHiddenLoading(hide_loading_));
     put(L"static-cache.state", cache_enabled_ ? "STARRYFISH-CACHE-ON\n" : "STARRYFISH-CACHE-OFF\n");
-    put(L"shortcut-keys.state", characters::Encode(shortcut_keys_)); put(L"skill-overlay.state", skill_enabled_ ? "ON\n" : "OFF\n");
+    put(L"shortcut-keys.state", characters::Encode(shortcut_keys_)); put(L"skill-overlay.state", starryfish::browser::EncodeSkillOverlay(skill_enabled_));
     document.Insert(L"settings", settings); document.Insert(L"proxy", JsonValue::CreateStringValue(Utf8ToWide(EncodeProxyPreference(proxy_preference_->state()))));
     return document;
   }
@@ -3098,7 +3098,7 @@ class Host {
       return 1;
     }
     if (command == 2) return SUCCEEDED(views_[0].core->Reload());
-    if (command < 3 || command > 2003) return 0;
+    if (command < 3 || command > 3 + starryfish::model::MaxHoldMs) return 0;
     double x = 0, y = 0;
     if (!model::GamePoint({LOWORD(bits),HIWORD(bits)},x,y)) return 0;
     model_gesture_epoch_ = epoch;
@@ -3131,7 +3131,7 @@ class Host {
     if (id == kSkillCooldown) {
       if (!skill_enabled_ && (failed_ || loaded_ != 4)) return;
       if (!skill_overlay_) skill_overlay_ = std::make_unique<gbrowser::webview::cooldown::Overlay>(window_, theme_, kSkillCooldown);
-      gbrowser::webview::UserStateFile(settings_root_ / L"skill-overlay.state").Save(skill_enabled_ ? "OFF\n" : "ON\n");
+      gbrowser::webview::UserStateFile(settings_root_ / L"skill-overlay.state").Save(starryfish::browser::EncodeSkillOverlay(!skill_enabled_));
       skill_enabled_ = !skill_enabled_;
       for (size_t index = 0; index < capture_observers_.size(); ++index) ConfigureCooldown(index);
       RefreshCooldown(); return;

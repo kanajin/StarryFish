@@ -21,7 +21,21 @@ int main(int argc,char** argv){
       return Text(step[@"body"]);
     };
     const std::string mode=argv[2];id output=nil;
-    if(mode=="download" || mode=="prepare"){
+    if(mode=="preview"){
+      Need(argc==3);
+      const auto preview=LatestMacPreview(fetch);Need(at==[steps count]);
+      output=@{@"stamp":String(preview.stamp),@"page":String(preview.page)};
+    }else if(mode=="update"){
+      Need(argc==4);
+      auto root=std::make_shared<PrivateDirectory>(argv[3]);ComponentStore store(root);
+      const auto downloaded=DownloadLatestHelpers(fetch,store.InstalledTarouVersion());
+      Need(at==[steps count] && downloaded.archives[1].empty());
+      if(downloaded.archives[0].empty()){Need(!store.pending());output=@{@"current":@YES};}
+      else{
+        store.PrepareTarouUpdate(downloaded.archives[0],downloaded.source_record);
+        Need(store.pending());output=CheckedJson(downloaded.source_record,16384);
+      }
+    }else if(mode=="download" || mode=="prepare"){
       Need(argc==4);const auto downloaded=DownloadLatestHelpers(fetch);Need(at==[steps count]);
       auto root=std::make_shared<PrivateDirectory>(argv[3]);ComponentStore store(root);
       store.PrepareArchiveBytes(downloaded.archives,downloaded.source_record);

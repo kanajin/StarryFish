@@ -1,5 +1,9 @@
 #import <Foundation/Foundation.h>
 #include "helper_download.h"
+#include "update_asset.h"
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
 #include "component_package.h"
 #include <algorithm>
 #include <chrono>
@@ -31,6 +35,8 @@ bool HelperDownloadChunk(size_t received,size_t count,size_t limit){return limit
   std::string bytes;
   bool success;
   int status;
+  int output;
+  size_t received;
  @private
   NSCondition* condition_;
   bool finished_,accepted_,failed_;
@@ -43,8 +49,8 @@ bool HelperDownloadChunk(size_t received,size_t count,size_t limit){return limit
 - (bool)waitUntil:(NSDate*)deadline;
 @end
 @implementation StarryFishHelperTransfer
-- (instancetype)initWithLimit:(size_t)limit metadata:(bool)metadata {if((self=[super init])){condition_=[[NSCondition alloc] init];expected_=-1;limit_=limit;metadata_=metadata;}return self;}
-- (void)dealloc {[condition_ release];[super dealloc];}
+- (instancetype)initWithLimit:(size_t)limit metadata:(bool)metadata {if((self=[super init])){condition_=[[NSCondition alloc] init];expected_=-1;output=-1;limit_=limit;metadata_=metadata;}return self;}
+- (void)dealloc {if(output>=0)close(output);[condition_ release];[super dealloc];}
 - (bool)waitUntil:(NSDate*)deadline {
   [condition_ lock];while(!finished_ && [condition_ waitUntilDate:deadline]){}
   const bool ready=finished_;[condition_ unlock];return ready;
@@ -69,30 +75,52 @@ bool HelperDownloadChunk(size_t received,size_t count,size_t limit){return limit
   const bool source=!failed_ && http && http.URL.absoluteString &&
       (metadata_?starryfish::mac::HelperMetadataURL(http.URL.absoluteString.UTF8String):starryfish::mac::HelperDownloadURL(http.URL.absoluteString.UTF8String));
   if(source)status=static_cast<int>(http.statusCode);
-  accepted_=source && starryfish::mac::HelperDownloadResponse(status,http.expectedContentLength,encoding?encoding.UTF8String:"",limit_);
+  const auto length = http.expectedContentLength;
+  accepted_ = source && (output >= 0
+    ? status == 200 && (length == -1 || length == static_cast<int64_t>(limit_)) &&
+      (!encoding.length || [encoding.lowercaseString isEqualToString:@"identity"])
+    : starryfish::mac::HelperDownloadResponse(status,length,encoding?encoding.UTF8String:"",limit_));
   expected_=http.expectedContentLength;if(!accepted_)failed_=true;
   completion(accepted_?NSURLSessionResponseAllow:NSURLSessionResponseCancel);
 }
 - (void)URLSession:(NSURLSession*)session dataTask:(NSURLSessionDataTask*)task didReceiveData:(NSData*)data {
-  if(!accepted_ || failed_ || !starryfish::mac::HelperDownloadChunk(bytes.size(),data.length,limit_)){failed_=true;[task cancel];return;}
-  try{bytes.append(static_cast<const char*>(data.bytes),data.length);}catch(...){failed_=true;[task cancel];}
+  if (!accepted_ || failed_ || received > limit_ || data.length > limit_-received) {
+    failed_=true; [task cancel]; return;
+  }
+  if (output >= 0) {
+    const auto* chunk = static_cast<const char*>(data.bytes);
+    for (size_t offset=0; offset<data.length;) {
+      const auto size = write(output, chunk+offset, data.length-offset);
+      if (size < 0 && errno == EINTR) continue;
+      if (size <= 0) { failed_=true; [task cancel]; return; }
+      offset += size;
+    }
+  } else {
+    try { bytes.append(static_cast<const char*>(data.bytes),data.length); }
+    catch (...) { failed_=true; [task cancel]; return; }
+  }
+  received += data.length;
 }
 - (void)URLSession:(NSURLSession*)session task:(NSURLSessionTask*)task didCompleteWithError:(NSError*)error {
-  [condition_ lock];success=!error && accepted_ && !failed_ && (expected_<0 || bytes.size()==static_cast<uint64_t>(expected_));
+  [condition_ lock];success=!error && accepted_ && !failed_ && (expected_<0 || received==static_cast<uint64_t>(expected_)) && (output<0 || received==limit_);
   finished_=true;[condition_ signal];[condition_ unlock];
 }
 @end
 
 namespace starryfish::mac {
 namespace {
-std::string Fetch(const std::string& address,size_t limit,double timeout=90){
+std::string Fetch(const std::string& address,size_t limit,double timeout=90,int destination=-1){
   const bool metadata=HelperMetadataURL(address);
-  if((!metadata && !HelperDownloadURL(address)) || !limit || limit>kHelperDownloadLimit || timeout<=0)throw std::runtime_error("Helper download source rejected");
+  if((!metadata && !HelperDownloadURL(address)) || !limit || limit>(destination>=0 ? update::kPackageLimit : kHelperDownloadLimit) || timeout<=0)throw std::runtime_error("Helper download source rejected");
   auto config=[NSURLSessionConfiguration ephemeralSessionConfiguration];
   config.URLCache=nil;config.HTTPCookieStorage=nil;config.URLCredentialStorage=nil;config.HTTPShouldSetCookies=NO;
   config.requestCachePolicy=NSURLRequestReloadIgnoringLocalCacheData;config.timeoutIntervalForRequest=std::min(60.0,timeout);config.timeoutIntervalForResource=timeout;
   config.HTTPAdditionalHeaders=@{@"Accept-Encoding":@"identity",@"Accept":metadata?@"application/vnd.github+json":@"application/octet-stream",@"User-Agent":@"StarryFish-FirstInstall"};
   auto transfer=[[StarryFishHelperTransfer alloc] initWithLimit:limit metadata:metadata];auto queue=[[[NSOperationQueue alloc] init] autorelease];queue.maxConcurrentOperationCount=1;
+  if (destination >= 0) {
+    transfer->output = fcntl(destination, F_DUPFD_CLOEXEC, 0);
+    if (transfer->output < 0) { [transfer release]; throw std::runtime_error("Update file unavailable"); }
+  }
   auto session=[[NSURLSession sessionWithConfiguration:config delegate:transfer delegateQueue:queue] retain];
   auto task=[session dataTaskWithURL:[NSURL URLWithString:[NSString stringWithUTF8String:address.c_str()]]];[task resume];
   const bool finished=[transfer waitUntil:[NSDate dateWithTimeIntervalSinceNow:timeout]];
@@ -103,13 +131,28 @@ std::string Fetch(const std::string& address,size_t limit,double timeout=90){
   return result;
 }
 }
-DownloadedHelpers DownloadLatestHelpers(){
+void DownloadPreview(const MacPreview& preview, int fd) {
+  if (!update::NewerPreview("20000101", preview.stamp) || !update::IsSha256(preview.digest) ||
+      !preview.size || preview.size > update::kPackageLimit || fd < 0)
+    throw std::runtime_error("Invalid preview");
+  const auto base = "https://github.com/kanajin/StarryFish/releases/download/macos-preview-" + preview.stamp + "/";
+  const auto name = "StarryFish-macOS-arm64-preview." + preview.stamp + ".zip";
+  if (!update::MatchesChecksum(Fetch(base+"SHA256SUMS.txt",4096,30), name, preview.digest))
+    throw std::runtime_error("Unverified preview checksum");
+  Fetch(base+name,preview.size,600,fd);
+}
+MacPreview LatestMacPreview() {
+  @autoreleasepool {
+    return LatestMacPreview([](const std::string& url, size_t limit) { return Fetch(url, limit, 20); });
+  }
+}
+DownloadedHelpers DownloadLatestHelpers(const std::string& installed_tarou){
   @autoreleasepool {
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(240);
     return DownloadLatestHelpers([deadline](const std::string& url,size_t limit){
       const auto remaining=std::chrono::duration<double>(deadline-std::chrono::steady_clock::now()).count();
       return Fetch(url,limit,std::min(90.0,remaining));
-    });
+    },installed_tarou);
   }
 }
 }

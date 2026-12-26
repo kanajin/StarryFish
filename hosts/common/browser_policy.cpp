@@ -22,6 +22,13 @@ std::optional<bool> DecodeHiddenLoading(std::string_view bytes) {
   return {};
 }
 
+std::string EncodeSkillOverlay(bool enabled) { return enabled ? "ON\n" : "OFF\n"; }
+std::optional<bool> DecodeSkillOverlay(std::string_view bytes) {
+  if (bytes == EncodeSkillOverlay(true)) return true;
+  if (bytes == EncodeSkillOverlay(false)) return false;
+  return {};
+}
+
 size_t CycleTab(size_t position, size_t count, bool previous) {
   if (position >= count) throw std::out_of_range("No active tab in the strip");
   if (previous) return position ? position - 1 : count - 1;
@@ -76,16 +83,12 @@ Shortcut MatchShortcut(int key, bool primary, bool shift, bool alt, bool unsuppo
       return binding.action;
   }
   if (alt) return Shortcut::None;
-  if (!primary && key == 0x72) return shift ? Shortcut::FindPrevious : Shortcut::FindNext;  // F3
   if (key == 0x74) return Shortcut::ReloadFresh;
   if (!primary) return Shortcut::None;
-  if (key == 'G') return shift ? Shortcut::FindPrevious : Shortcut::FindNext;
   if (key == 0xbb || (key == 0x6b && !shift)) return Shortcut::ZoomIn;  // OEM_PLUS, ADD
-  if (shift && key == 'R') return Shortcut::ReloadFresh;
   if (shift && key == 'T') return Shortcut::ReopenTab;
   if (shift && key == 'W') return Shortcut::CloseWindow;
   if (shift) return Shortcut::None;
-  if (key == 'F') return Shortcut::Find;
   if (key == 0xbd || key == 0x6d) return Shortcut::ZoomOut;  // OEM_MINUS, SUBTRACT
   if (key == '0' || key == 0x60) return Shortcut::ZoomReset;
   return Shortcut::None;

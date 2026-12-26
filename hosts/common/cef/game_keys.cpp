@@ -27,7 +27,7 @@ double Number(CefRefPtr<CefDictionaryValue> value, const char* key) {
 bool GameKeys::Surface::Same(const Surface& other) const {
   const auto& a = viewport;
   const auto& b = other.viewport;
-  return origin_x == other.origin_x && origin_y == other.origin_y &&
+  return pixels_per_step == other.pixels_per_step && origin_x == other.origin_x && origin_y == other.origin_y &&
       cursor_x == other.cursor_x && cursor_y == other.cursor_y &&
       a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height &&
       a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom;
@@ -126,6 +126,13 @@ void GameKeys::Result(int id, const std::string& bytes) {
   int x, y;
   if (!surface_->viewport.Target(Number(data, "x"), Number(data, "y"), Number(data, "width"),
                                  Number(data, "height"), Number(data, "scale"), x, y)) { Cancel(); return; }
+  const auto step = surface_->pixels_per_step;
+  if (step < 1 || step > 8) { Cancel(); return; }
+  const auto snap = [step](double value) { return static_cast<int>(std::lround(value / step)) * step; };
+  x = snap(x);
+  y = snap(y);
+  const auto& clip = surface_->viewport;
+  if (x < clip.left || x >= clip.right || y < clip.top || y >= clip.bottom) { Cancel(); return; }
   auto advanced = sequence_;
   if (!advanced.Click(action, x, y)) {
     if (motion_.active) { Cancel(); return; }
@@ -140,10 +147,44 @@ void GameKeys::Result(int id, const std::string& bytes) {
   if (motion_.to_x != x || motion_.to_y != y) { Cancel(); return; }
   const bool arrived = surface_->cursor_x == x && surface_->cursor_y == y && motion_.Done(now);
   const auto point = motion_.At(now == motion_.started ? now + motion_.duration / 2 : now);
-  const auto px = static_cast<int>(std::lround(point[0])), py = static_cast<int>(std::lround(point[1]));
-  if (!send_(*surface_, px, py, arrived)) { Cancel(); return; }
+  const auto px = snap(point[0]), py = snap(point[1]);
+  // A native click can synchronously navigate or close this browser.
+  auto send = send_;
+  if (!send(*surface_, px, py, arrived) || !browser_) { Cancel(); return; }
   surface_->cursor_x = px;
   surface_->cursor_y = py;
   if (arrived) { sequence_ = advanced; motion_ = {}; }
+}
+
+void GameKeyRouter::Cancel() {
+  if (active_) active_->Cancel();
+  active_ = nullptr;
+  owner_ = 0;
+}
+bool GameKeyRouter::OnKey(CefRefPtr<CefBrowser> browser, const CefKeyEvent& event,
+                          const gbrowser::characters::Bindings& bindings,
+                          GameKeys::Read read, GameKeys::Send send) {
+  if (!bindings.master || !browser || !browser->IsValid() || event.type != KEYEVENT_RAWKEYDOWN ||
+      event.focus_on_editable_field || event.is_system_key ||
+      (event.modifiers & (EVENTFLAG_CONTROL_DOWN | EVENTFLAG_ALT_DOWN | EVENTFLAG_SHIFT_DOWN |
+                          EVENTFLAG_COMMAND_DOWN))) return false;
+  const auto mask = gbrowser::characters::Actions(bindings, event.windows_key_code);
+  if (!mask) return false;
+  const auto frame = browser->GetMainFrame();
+  if (!frame || !frame->IsValid() || !frame->IsMain()) return false;
+  const auto url = frame->GetURL().ToString();
+  if (url.size() > 8192 || !gbrowser::IsGbfPageUrl(url) || gbrowser::IsGbfLoginUrl(url) ||
+      (!(mask & (1u << 4)) && gbrowser::cooldown::BattleRoute(url).empty())) return false;
+  if (event.modifiers & EVENTFLAG_IS_REPEAT) return true;
+  if (Owns(browser->GetIdentifier()) && active_->running()) {
+    active_->Push(mask);  // Drop excess input instead of forwarding it to the renderer.
+    return true;
+  }
+  Cancel();
+  owner_ = browser->GetIdentifier();
+  active_ = new GameKeys(browser, std::move(read), std::move(send));
+  if (active_->Push(mask)) return true;
+  Cancel();
+  return false;
 }
 }  // namespace starryfish::cef

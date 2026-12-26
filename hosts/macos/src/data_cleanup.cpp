@@ -1,4 +1,6 @@
 #include "data_cleanup.h"
+#include "game_shortcuts.h"
+#include "browser_policy.h"
 #include "cache_disk.h"
 #include "cache_record_model.h"
 #include <algorithm>
@@ -89,6 +91,21 @@ void RootOwnership(const PrivateDirectory& root,const ProfileStore& profiles,con
   for(const auto& name:root.Entries(16)){
     if(name=="owner" || name=="catalogue.lock" || name=="profiles.state" || name=="Profiles")continue;
     if(name=="Components"){Need(components);components->CheckCleanup(root);continue;}
+    if(name=="preview-update.state"){
+      const auto value=root.Read(name,7);
+      Need(value=="AUTO\n" || value=="MANUAL\n");
+      continue;
+    }
+    if(name=="skill-overlay.state"){
+      const auto bytes=root.Read(name,4);
+      Need(bytes && starryfish::browser::DecodeSkillOverlay(*bytes).has_value());
+      continue;
+    }
+    if(name=="game-keys.state"){
+      const auto bytes=root.Read(name,256);
+      Need(bytes && gbrowser::characters::Encode(gbrowser::characters::Decode(*bytes))==*bytes);
+      continue;
+    }
     const auto state=states.find(name);Need(state!=states.end());const auto bytes=root.Read(name);Need(bytes.has_value());
     Need(std::any_of(state->second.begin(),state->second.end(),[&](const auto& magic){return bytes->rfind(magic,0)==0;}));
   }

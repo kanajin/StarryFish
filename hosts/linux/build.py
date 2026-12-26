@@ -277,7 +277,7 @@ def model_checks(build_dir):
     objects = []
     for source in (ROOT / "src/platform_paths.cpp", ROOT / "src/capture_host.cpp", ROOT / "src/proxy_options.cpp",
                    REPO / "app/src/proxy_preference_model.cpp", REPO / "app/src/capture_session.cpp",
-                   REPO / "app/src/static_cache_policy.cpp", shared / "capture_transport.cpp",
+                   REPO / "app/src/static_cache_policy.cpp", shared / "capture_transport.cpp", shared / "model_socket.cpp",
                    shared / "cache_policy.cpp", shared / "cache_worker.cpp", shared / "cache_disk.cpp"):
         target = out / (source.stem + ".o")
         run([*flags, "-c", str(source), "-o", str(target)])

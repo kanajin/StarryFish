@@ -1,6 +1,12 @@
 #include "shell_model.h"
 #include "browser_policy.h"
 #include "game_navigation.h"
+#include "page_features.h"
+#include "profile_packet.h"
+#include "update_asset.h"
+#include "desktop_settings.h"
+#include "model_canvas_policy.h"
+#include "extension_version.h"
 #include "gbf_policy.h"
 #include "bookmark_contract.h"
 #include "character_shortcuts_contract.h"
@@ -19,6 +25,53 @@ int main() {
   using namespace starryfish::shell;
   try {
     using namespace starryfish::browser;
+    for (auto invalid : {"", "1.", ".1", "1.02", "1.2.3.0.0", "0.0.0.0", "v1", "1.-1", "65536", "1a"})
+      Check(!ParseExtensionVersion(invalid));
+    Check(ParseExtensionVersion("1.2") == ParseExtensionVersion("1.2.0.0"));
+    Check(ParseExtensionVersion("1.10.0").value() > ParseExtensionVersion("1.9.65535.65535").value());
+    Check(ParseExtensionVersion("0.0.1").value() < ParseExtensionVersion("1").value());
+    {
+      const std::string hex(64, 'a'), line = hex + "  file.zip\n";
+      Check(starryfish::update::MatchesChecksum(line, "file.zip", hex));
+      Check(!starryfish::update::MatchesChecksum(line+line, "file.zip", hex));
+      Check(!starryfish::update::MatchesChecksum(line, "other.zip", hex));
+      Check(!starryfish::update::MatchesChecksum(hex+"  ../file.zip\n", "../file.zip", hex));
+      Check(starryfish::update::NewerPreview("20261231", "20270101"));
+      Check(!starryfish::update::NewerPreview("", "20270101") && !starryfish::update::NewerPreview("20270101", "20270101"));
+      Check(!starryfish::update::NewerPreview("20270102", "20270101") && !starryfish::update::NewerPreview("20270101", "20271301"));
+      using namespace starryfish::packet;
+      Check(kHeader == 52 && kTag == 36 && kNonce == 24 && kIterations == 600000);
+      Check(PasswordLength(12) && PasswordLength(256) && !PasswordLength(11) && !PasswordLength(257));
+      const auto header = std::string(kMagic) + std::string(kHeader-kSalt, '\0');
+      Check(ValidEnvelope(header+"x") && !ValidEnvelope(header) && !ValidEnvelope("X"+header));
+      using namespace starryfish::settings;
+      PaneState panes;
+      panes.tarou_detached = true;
+      panes.secondary_menu_width = 128;
+      Check(DecodePaneState(EncodePaneState(panes)).tarou_detached);
+      Check(DecodePaneState(EncodePaneState(panes)).secondary_menu_width == 128);
+      Check(DecodeWindowState(EncodeWindowState({})).width == 1200);
+    }
+    {
+      using namespace starryfish::model;
+      double x = 0, y = 0;
+      Check(GamePoint(1, 2, x, y) && x == 64 && y == 0 && GamePoint(853, 1979, x, y));
+      Check(!GamePoint(854, 2, x, y) && !GamePoint(0, 2, x, y) && !GamePoint(863, 62, x, y));
+      Check(Game.CssWidth() == 633 && Tarou.CssHeight() == 1281);
+      Observation observation;
+      observation.Publish(3, 2);
+      Check(!observation.Consume(3, 1) && !observation.Consume(3, 2));
+      observation.Publish(4, 5);
+      Check(observation.Consume(4, 5) && !observation.Consume(4, 5));
+    }
+    using gbrowser::PageFeatures;
+    Check(PageFeatures{}.Encode() == "11");
+    for (const auto bits : {"00", "01", "10", "11"}) {
+      auto flags = PageFeatures::Decode(bits);
+      Check(flags && flags->Encode() == bits && flags->bookmarks == (bits[0] == '1') &&
+            flags->translation == (bits[1] == '1'));
+    }
+    for (const auto bits : {"", "1", "011", "ab", "02", "10\n"}) Check(!PageFeatures::Decode(bits));
     gbrowser::checks::BookmarkContract();
     gbrowser::checks::CharacterShortcutsContract();
     gbrowser::checks::HelperTargetContract();
@@ -60,6 +113,17 @@ int main() {
       for (size_t i = 0; i < n; ++i) Check(CycleTab(CycleTab(i, n, false), n, true) == i);
       Check(NeighborAfterClose(n, n) == n - 1 && NeighborAfterClose(0, n) == 0);
     }
+    PageSearch search;
+    Check(search.Accept(1, "文字") && !search.repeat());
+    Check(search.Accept(1, "文字") && search.repeat());
+    Check(search.Accept(2, "文字") && !search.repeat());
+    search.End(1);
+    Check(search.Accept(2, "文字") && search.repeat());
+    search.End(2);
+    Check(search.query() == "文字" && search.Accept(2, "文字") && !search.repeat());
+    Check(search.Accept(2, "another") && !search.repeat());
+    Check(!search.Accept(0, "invalid") && !search.Accept(2, "") && !search.Accept(2, std::string(4097, 'x')));
+    Check(search.query() == "another");
     for (const auto& binding : kWindowBindings) {
       Check(MatchShortcut(binding.key, binding.primary, binding.shift, binding.alt) == binding.action);
       Check(MatchShortcut(binding.key, binding.primary, binding.shift, binding.alt, true) == Shortcut::None);
@@ -69,6 +133,9 @@ int main() {
     Check(MatchShortcut('W', true, false, true) == Shortcut::None);
     Check(SubmittedAddress(" localhost:8080/test ") == "https://localhost:8080/test");
     Check(!ProductVersion().empty());
+    Check(EncodeSkillOverlay(true) == "ON\n" && EncodeSkillOverlay(false) == "OFF\n");
+    for (bool enabled : {false, true}) Check(DecodeSkillOverlay(EncodeSkillOverlay(enabled)) == enabled);
+    Check(!DecodeSkillOverlay("on\n") && !DecodeSkillOverlay("OFF") && !DecodeSkillOverlay("ON\nx"));
     for (bool hide : {false, true}) {
       const auto bytes = EncodeHiddenLoading(hide);
       Check(DecodeHiddenLoading(bytes) == hide);
