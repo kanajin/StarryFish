@@ -11,10 +11,11 @@
 #include <string>
 #include <vector>
 #include "profile_catalogue.h"
+#include "profile_packet.h"
 
 namespace gbrowser::webview::transfer {
 using winrt::Windows::Data::Json::JsonObject;
-constexpr size_t kMaximumBytes = 64 * 1024 * 1024;
+using starryfish::packet::kMaximumBytes;
 // Portable authenticated archive. No machine-bound DPAPI keys or Chromium files.
 std::string Encrypt(const std::string& plain, const std::wstring& password);
 std::string Decrypt(const std::string& archive, const std::wstring& password);

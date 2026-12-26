@@ -1,4 +1,5 @@
 #include "extension_version.h"
+#include "update_asset.h"
 #import <Foundation/Foundation.h>
 #include "helper_download.h"
 #include "checked_json.h"
@@ -47,6 +48,7 @@ MacPreview LatestMacPreview(const HelperFetch& fetch) {
       id assets = item[@"assets"];
       Need([assets isKindOfClass:[NSArray class]] && [assets count] <= 64);
       const auto zip = "StarryFish-macOS-arm64-preview." + stamp + ".zip";
+      MacPreview candidate{stamp, page, {}, 0};
       int packages = 0, checksums = 0;
       for (id value in assets) {
         auto asset = Object(value);
@@ -54,10 +56,22 @@ MacPreview LatestMacPreview(const HelperFetch& fetch) {
         if (name != zip && name != "SHA256SUMS.txt") continue;
         Need(Text(asset[@"state"]) == "uploaded" && Integer(asset[@"size"]) > 0 &&
              Text(asset[@"browser_download_url"]) == releases + "/download/" + tag + "/" + name);
-        if (name == zip) ++packages; else ++checksums;
+        if (name == zip) {
+          ++packages;
+          candidate.size = static_cast<size_t>(Integer(asset[@"size"]));
+          Need(candidate.size <= update::kPackageLimit);
+          if (asset[@"digest"] && asset[@"digest"] != [NSNull null]) {
+            const auto value = Text(asset[@"digest"]);
+            Need(value.starts_with("sha256:") && update::IsSha256(value.substr(7)));
+            candidate.digest = value.substr(7);
+          }
+        } else {
+          Need(Integer(asset[@"size"]) <= 4096);
+          ++checksums;
+        }
       }
       Need(packages == 1 && checksums == 1);
-      if (stamp > latest.stamp) latest = {stamp, page};
+      if (stamp > latest.stamp) latest = candidate;
     }
     Need(!latest.stamp.empty());
     return latest;

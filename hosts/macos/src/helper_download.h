@@ -25,10 +25,13 @@ using HelperFetch=std::function<std::string(const std::string&,size_t)>;
 // Only the official Apple Silicon preview channel. Never substitute a Windows
 // installer or use a link supplied in release notes.
 struct MacPreview {
-  std::string stamp, page;
+  std::string stamp, page, digest;
+  size_t size = 0;
 };
 MacPreview LatestMacPreview(const HelperFetch& fetch);
 MacPreview LatestMacPreview();
+// A private empty file, already opened for exclusive creation by the updater.
+void DownloadPreview(const MacPreview& preview, int fd);
 HelperSource ResolveHelperSource(HelperRole role,const HelperFetch& fetch);
 struct DownloadedHelpers {
   std::array<std::string,2> archives;

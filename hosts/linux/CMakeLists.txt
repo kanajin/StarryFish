@@ -91,7 +91,7 @@ target_include_directories(LinuxCaptureChecks PRIVATE "${CMAKE_CURRENT_SOURCE_DI
 target_link_libraries(LinuxCaptureChecks PRIVATE linux_models)
 add_test(NAME LinuxCaptureChecks COMMAND LinuxCaptureChecks)
 
-foreach(name IN ITEMS cache_disk cache_worker cache_policy)
+foreach(name IN ITEMS cache_disk cache_worker cache_policy model_socket)
   add_executable(check_${name} ../common/posix/check_${name}.cpp)
   target_link_libraries(check_${name} PRIVATE linux_models)
   set_target_properties(check_${name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${STARRYFISH_OUTPUT_DIR}/checks")
@@ -99,6 +99,7 @@ foreach(name IN ITEMS cache_disk cache_worker cache_policy)
 endforeach()
 
 find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+target_sources(check_model_socket PRIVATE ../common/posix/model_socket.cpp)
 add_executable(PosixCaptureChecks ../common/posix/check_capture.cpp)
 target_link_libraries(PosixCaptureChecks PRIVATE linux_models)
 set_target_properties(PosixCaptureChecks PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${STARRYFISH_OUTPUT_DIR}/checks")

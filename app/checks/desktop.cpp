@@ -2,6 +2,10 @@
 #include "browser_policy.h"
 #include "game_navigation.h"
 #include "page_features.h"
+#include "profile_packet.h"
+#include "update_asset.h"
+#include "desktop_settings.h"
+#include "model_canvas_policy.h"
 #include "extension_version.h"
 #include "gbf_policy.h"
 #include "bookmark_contract.h"
@@ -26,6 +30,40 @@ int main() {
     Check(ParseExtensionVersion("1.2") == ParseExtensionVersion("1.2.0.0"));
     Check(ParseExtensionVersion("1.10.0").value() > ParseExtensionVersion("1.9.65535.65535").value());
     Check(ParseExtensionVersion("0.0.1").value() < ParseExtensionVersion("1").value());
+    {
+      const std::string hex(64, 'a'), line = hex + "  file.zip\n";
+      Check(starryfish::update::MatchesChecksum(line, "file.zip", hex));
+      Check(!starryfish::update::MatchesChecksum(line+line, "file.zip", hex));
+      Check(!starryfish::update::MatchesChecksum(line, "other.zip", hex));
+      Check(!starryfish::update::MatchesChecksum(hex+"  ../file.zip\n", "../file.zip", hex));
+      Check(starryfish::update::NewerPreview("20261231", "20270101"));
+      Check(!starryfish::update::NewerPreview("", "20270101") && !starryfish::update::NewerPreview("20270101", "20270101"));
+      Check(!starryfish::update::NewerPreview("20270102", "20270101") && !starryfish::update::NewerPreview("20270101", "20271301"));
+      using namespace starryfish::packet;
+      Check(kHeader == 52 && kTag == 36 && kNonce == 24 && kIterations == 600000);
+      Check(PasswordLength(12) && PasswordLength(256) && !PasswordLength(11) && !PasswordLength(257));
+      const auto header = std::string(kMagic) + std::string(kHeader-kSalt, '\0');
+      Check(ValidEnvelope(header+"x") && !ValidEnvelope(header) && !ValidEnvelope("X"+header));
+      using namespace starryfish::settings;
+      PaneState panes;
+      panes.tarou_detached = true;
+      panes.secondary_menu_width = 128;
+      Check(DecodePaneState(EncodePaneState(panes)).tarou_detached);
+      Check(DecodePaneState(EncodePaneState(panes)).secondary_menu_width == 128);
+      Check(DecodeWindowState(EncodeWindowState({})).width == 1200);
+    }
+    {
+      using namespace starryfish::model;
+      double x = 0, y = 0;
+      Check(GamePoint(1, 2, x, y) && x == 64 && y == 0 && GamePoint(853, 1979, x, y));
+      Check(!GamePoint(854, 2, x, y) && !GamePoint(0, 2, x, y) && !GamePoint(863, 62, x, y));
+      Check(Game.CssWidth() == 633 && Tarou.CssHeight() == 1281);
+      Observation observation;
+      observation.Publish(3, 2);
+      Check(!observation.Consume(3, 1) && !observation.Consume(3, 2));
+      observation.Publish(4, 5);
+      Check(observation.Consume(4, 5) && !observation.Consume(4, 5));
+    }
     using gbrowser::PageFeatures;
     Check(PageFeatures{}.Encode() == "11");
     for (const auto bits : {"00", "01", "10", "11"}) {

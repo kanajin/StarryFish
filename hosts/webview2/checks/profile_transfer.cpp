@@ -1,10 +1,15 @@
 #include "profile_transfer.h"
+#include "../../../app/checks/profile_packet_fixture.h"
 #include <iostream>
 #include <stdexcept>
 
 void RunProfileTransferChecks(const std::filesystem::path& root) {
   using namespace gbrowser::webview::transfer;
   auto require = [](bool ok) { if (!ok) throw std::runtime_error("profile archive check failed"); };
+  namespace vector = starryfish::fixture;
+  const std::u16string phrase(vector::passphrase);
+  require(Decrypt(std::string(reinterpret_cast<const char*>(vector::archive), sizeof(vector::archive)),
+                  std::wstring(phrase.begin(), phrase.end())) == vector::cleartext);
   const std::string fixture = "synthetic-cookie=not-a-real-login; buff=[101,202]; bookmarks=测试";
   const std::wstring password = L"Synthetic-only-passphrase-2026";
   const auto archive = Encrypt(fixture, password);

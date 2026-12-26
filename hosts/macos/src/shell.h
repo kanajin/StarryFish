@@ -7,7 +7,7 @@
 namespace starryfish::mac {
 struct ShellOptions {
   std::string resources, home, fixture_origin;
-  std::shared_ptr<PrivateDirectory> root, browser_root, cache_root;
+  std::shared_ptr<PrivateDirectory> root, browser_root, cache_root, settings_root;
   std::shared_ptr<ProfileStore> profiles;
   PageSettings scripts;
   std::shared_ptr<ComponentStore> components;
@@ -30,6 +30,8 @@ CefRefPtr<CefApp> MakeShell(ShellOptions options);
 void CloseShell();
 bool ShellNativeEvent(void* event);
 bool ShellRestartRequested();
+class PreparedUpdate;
+std::shared_ptr<PreparedUpdate> TakeShellUpdate();
 bool ShellCleanupRequested();
 bool ShellCleanupCancellationRequested();
 std::filesystem::path ShellCleanupRemnant();

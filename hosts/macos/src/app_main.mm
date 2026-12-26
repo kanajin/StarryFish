@@ -1,5 +1,7 @@
 #import <Cocoa/Cocoa.h>
 #include "shell.h"
+#include "profile_transfer.h"
+#include "product_update.h"
 #include "data_cleanup.h"
 #ifdef STARRYFISH_SHELL_SMOKE
 #include "../checks/fixture_fingerprint.h"
@@ -147,7 +149,9 @@ int main(int argc, char** argv) {
       options.browser_root = std::make_shared<PrivateDirectory>(options.profiles->OpenProfile(options.profiles->selected())->path() / "Browser");
       try { EnsureBundledExtensionIdentity(*options.profiles->OpenProfile(options.profiles->selected())); }
       catch (...) { std::cerr<<"StarryFish: extension identity is missing or unverified; legacy browser data retained; migration or recovery required\n"; throw; }
-      options.scripts.Load(options.profiles->OpenProfile(options.profiles->selected()));
+      const auto selected = options.profiles->OpenProfile(options.profiles->selected());
+      options.settings_root = SettingsDirectory(options.root, selected);
+      options.scripts.Load(selected);
       options.proxy_setup = PrepareProxySetup(options.profiles->OpenProfile(options.profiles->selected()), options.browser_root->Empty());
       options.resources = [[[NSBundle mainBundle] resourcePath] UTF8String];
     } catch (...) {
@@ -257,6 +261,16 @@ int main(int argc, char** argv) {
       [alert runModal];return removed.complete?0:2;
     }
     options = {};
+    // No running CEF instance or profile catalogue lock during the exchange.
+    auto update = TakeShellUpdate();
+    if (update && !result && !restart) {
+      if (InstallAndReopen(update)) return 0;
+      auto alert = [[[NSAlert alloc] init] autorelease];
+      alert.messageText = @"无法完成更新或重新打开应用";
+      alert.informativeText = @"请检查应用目录和旁边的 StarryFish Backup 文件夹。应用资料未被替换。";
+      [alert runModal];
+      return 4;
+    }
     if (restart) {
       const char* executable = [[[NSBundle mainBundle] executablePath] fileSystemRepresentation];
       char* arguments[] = {const_cast<char*>(executable), nullptr}; pid_t child = 0;

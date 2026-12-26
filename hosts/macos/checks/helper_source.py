@@ -64,13 +64,17 @@ def main():
             page = 'https://github.com/kanajin/StarryFish/releases'
             names = ['StarryFish-macOS-arm64-preview.' + stamp + '.zip', 'SHA256SUMS.txt']
             return {'tag_name': tag, 'draft': False, 'html_url': page + '/tag/' + tag,
-                    'assets': [{'name': name, 'state': 'uploaded', 'size': 120,
+                    'assets': [{'name': name, 'state': 'uploaded', 'size': 120, 'digest': 'sha256:' + 'a' * 64,
                                 'browser_download_url': page + '/download/' + tag + '/' + name} for name in names]}
 
         feed = 'https://api.github.com/repos/kanajin/StarryFish/releases?per_page=30'
         valid = preview('20261226')
         mixed = [preview('20261227') | {'draft': True}, preview('20260101'), release(), valid]
         assert run([step(feed, mixed)], 'preview') == {'stamp': '20261226', 'page': valid['html_url']}
+        for issue in [{'size': 512 * 1024 * 1024 + 1}, {'digest': 'sha256:' + 'A' * 64},
+                      {'digest': 'sha1:' + 'a' * 40}, {'digest': 1}]:
+            bad = valid | {'assets': [valid['assets'][0] | issue, valid['assets'][1]]}
+            run([step(feed, [bad])], 'preview', reject=True)
         for bad in [release(), valid | {'assets': valid['assets'][:1]}, valid | {'assets': valid['assets'] * 2},
                     valid | {'html_url': 'https://example.invalid/'},
                     valid | {'assets': [valid['assets'][0] | {'browser_download_url': 'https://example.invalid/'},

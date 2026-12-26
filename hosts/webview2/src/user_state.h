@@ -1,4 +1,5 @@
 #pragma once
+#include "desktop_settings.h"
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -17,34 +18,16 @@ class UserStateFile {
   std::filesystem::path path_;
   std::optional<std::string> bytes_;
 };
-struct WindowState {
-  int x = 0, y = 0, width = 1200, height = 800;
-  unsigned dpi = 96, panel_percent = 50;
-  bool maximized = false;
-};
-// Global cosmetic preference; no profile or Chromium state is changed.
-std::string EncodeDarkAppearance(bool dark);
-bool DecodeDarkAppearance(const std::string& bytes);
-std::string EncodeBrowserLayout(bool browser_layout);
-bool DecodeBrowserLayout(const std::string& bytes);
-std::string EncodeHiddenLoading(bool hidden);
-bool DecodeHiddenLoading(const std::string& bytes);
-std::string EncodeWindowState(const WindowState& state);
-WindowState DecodeWindowState(const std::string& bytes);
-struct PaneState {
-  bool moba_visible = true, dual = false, tarou = true, arcarum = false;
-  bool tarou_detached = false;
-  unsigned group_percent = 50, tarou_share = 3300;
-  // Saved physical pixels plus reference DPI avoid rounding on every resize.
-  // Zero is only the initial/legacy state, resolved once after window restore.
-  int game_width = 0;
-  unsigned game_dpi = 96;
-  int tarou_width = 0;
-  unsigned tarou_dpi = 96;
-  bool secondary_menu_hidden = true;
-  int secondary_menu_width = 0;
-  unsigned secondary_menu_dpi = 96;
-};
-std::string EncodePaneState(const PaneState& state);
-PaneState DecodePaneState(const std::string& bytes, unsigned legacy_percent = 50);
+using starryfish::settings::WindowState;
+using starryfish::settings::EncodeDarkAppearance;
+using starryfish::settings::DecodeDarkAppearance;
+using starryfish::settings::EncodeBrowserLayout;
+using starryfish::settings::DecodeBrowserLayout;
+using starryfish::settings::EncodeHiddenLoading;
+using starryfish::settings::DecodeHiddenLoading;
+using starryfish::settings::EncodeWindowState;
+using starryfish::settings::DecodeWindowState;
+using starryfish::settings::PaneState;
+using starryfish::settings::EncodePaneState;
+using starryfish::settings::DecodePaneState;
 }

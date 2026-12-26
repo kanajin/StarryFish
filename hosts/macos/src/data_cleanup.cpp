@@ -91,6 +91,11 @@ void RootOwnership(const PrivateDirectory& root,const ProfileStore& profiles,con
   for(const auto& name:root.Entries(16)){
     if(name=="owner" || name=="catalogue.lock" || name=="profiles.state" || name=="Profiles")continue;
     if(name=="Components"){Need(components);components->CheckCleanup(root);continue;}
+    if(name=="preview-update.state"){
+      const auto value=root.Read(name,7);
+      Need(value=="AUTO\n" || value=="MANUAL\n");
+      continue;
+    }
     if(name=="skill-overlay.state"){
       const auto bytes=root.Read(name,4);
       Need(bytes && starryfish::browser::DecodeSkillOverlay(*bytes).has_value());

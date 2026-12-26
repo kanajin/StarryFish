@@ -1,6 +1,9 @@
 #import <Cocoa/Cocoa.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include "shell.h"
+#include "profile_transfer.h"
+#include "product_update.h"
+#include "update_asset.h"
 #include "bundled_extensions.h"
 #include "proxy_controller.h"
 #include "helper_document.h"
@@ -26,6 +29,7 @@
 #include "cache_cef.h"
 #include "game_ui.h"
 #include "game_input.h"
+#include "model_view.h"
 #include "page_actions.h"
 #include <cmath>
 #ifdef STARRYFISH_SHELL_SMOKE
@@ -110,7 +114,7 @@ using cef::LoginChannelProbe;
 using cef::LoginClient;
 namespace {
 enum Command { Back=1, Forward, Reload, Address, NewTab, CloseTab, NextTab, PreviousTab,
-  Quit, Profiles, ProxySettings, Theme, Layout, ZoomIn, ZoomOut, ZoomReset, Find, FindNext, FindPrevious, ProxyMenu, DualGame, CopyPrimary, HideLoading, SkillCooldown, CaptureInfo, CaptureStop, CaptureClear, CacheToggle, CacheInfo, CacheClear, HideMoba, HideSecondaryMenu, Downloads, InstallHelpers, TarouHelper, ArcarumHelper, DownloadHelpers, RestoreHelpers, CleanupData, ResumeDataCleanup, CancelDataCleanup, Releases, GameShortcuts, PageScripts, UpdateTarou, ReloadFresh };
+  Quit, Profiles, ProxySettings, Theme, Layout, ZoomIn, ZoomOut, ZoomReset, Find, FindNext, FindPrevious, ProxyMenu, DualGame, CopyPrimary, HideLoading, SkillCooldown, CaptureInfo, CaptureStop, CaptureClear, CacheToggle, CacheInfo, CacheClear, HideMoba, HideSecondaryMenu, Downloads, InstallHelpers, TarouHelper, ArcarumHelper, DownloadHelpers, RestoreHelpers, CleanupData, ResumeDataCleanup, CancelDataCleanup, Releases, GameShortcuts, PageScripts, UpdateTarou, ReloadFresh, ExportSettings, ImportSettings, ModelControl, AutoPreview };
 constexpr char kDownloadsUrl[]="chrome://downloads/";
 struct ChromeColors {
   cef_color_t toolbar, rail, field, ink, muted, accent, selected, hover, divider;
@@ -175,6 +179,7 @@ class Shell;
 bool ConfirmLeave(Shell*,bool,CefRefPtr<CefJSDialogCallback>);
 Shell* active = nullptr;
 bool restart_requested = false;
+std::shared_ptr<PreparedUpdate> requested_update;
 bool cleanup_requested = false;
 bool cleanup_cancellation_requested = false;
 std::filesystem::path cleanup_remnant_requested;
@@ -199,6 +204,7 @@ void InstallMenu(bool hide_loading,bool cache_enabled,bool hide_moba,bool hide_m
   [app addItemWithTitle:@"关于 StarryFish" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
   [app addItem:MenuItem([NSString stringWithFormat:@"检查版本更新（当前 %s）…",
                          starryfish::browser::ProductVersion().c_str()], Releases)];
+  [app addItem:MenuItem(@"启动时自动下载预览版更新", AutoPreview)];
   [app addItem:[NSMenuItem separatorItem]];
   [app addItem:MenuItem(@"清理本应用数据…",CleanupData)]; [app addItem:MenuItem(@"继续未完成的清理…",ResumeDataCleanup)]; [app addItem:MenuItem(@"撤销未开始的清理…",CancelDataCleanup)];
   [app addItem:[NSMenuItem separatorItem]]; [app addItem:MenuItem(@"退出 StarryFish", Quit, @"q")];
@@ -206,6 +212,8 @@ void InstallMenu(bool hide_loading,bool cache_enabled,bool hide_moba,bool hide_m
   auto downloads=MenuItem(@"下载",Downloads,@"j");downloads.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;[file addItem:downloads];
   [file addItem:MenuItem(@"关闭标签", CloseTab, @"w")];
   [file addItem:[NSMenuItem separatorItem]]; [file addItem:MenuItem(@"资料管理…", Profiles)];
+  [file addItem:MenuItem(@"加密导出当前资料…", ExportSettings)];
+  [file addItem:MenuItem(@"导入为新资料…", ImportSettings)];
   [file addItem:[NSMenuItem separatorItem]];
   [file addItem:MenuItem(@"从本地 ZIP 安装助手…",InstallHelpers)];
   [file addItem:MenuItem(@"联网安装助手…",DownloadHelpers)];
@@ -239,6 +247,7 @@ void InstallMenu(bool hide_loading,bool cache_enabled,bool hide_moba,bool hide_m
   auto menu=MenuItem(@"隐藏副窗菜单",HideSecondaryMenu);menu.state=hide_menu?NSControlStateValueOn:NSControlStateValueOff;[features.submenu addItem:menu];
   [features.submenu addItem:MenuItem(@"技能 CD 悬浮条",SkillCooldown)];
   [features.submenu addItem:MenuItem(@"游戏快捷键…",GameShortcuts)];
+  [features.submenu addItem:MenuItem(@"允许模型后台操作主游戏窗",ModelControl)];
   [features.submenu addItem:MenuItem(@"书签与汉化…",PageScripts)];
   [features.submenu addItem:MenuItem(@"网络抓取（MCP）…",CaptureInfo)];
   [features.submenu addItem:MenuItem(@"停止网络抓取",CaptureStop)];
@@ -448,16 +457,16 @@ class AuxiliaryClient : public CefClient,public CefLifeSpanHandler,public CefReq
 
 class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefTextfieldDelegate {
  public:
-  explicit Shell(ShellOptions options) : options_(std::move(options)), settings_(options_.root, "window.state"), pane_settings_(options_.root,"panes.state"), display_settings_(options_.root,"display.state"), cache_settings_(options_.root,"cache.state"), crop_settings_(options_.root,"crop.state"), helper_settings_(options_.root,"helpers.state") {
+  explicit Shell(ShellOptions options) : options_(std::move(options)), settings_(options_.settings_root, "window.state"), pane_settings_(options_.settings_root,"panes.state"), display_settings_(options_.settings_root,"display.state"), cache_settings_(options_.settings_root,"cache.state"), crop_settings_(options_.settings_root,"crop.state"), helper_settings_(options_.settings_root,"helpers.state") {
     try {
-      key_settings_ = std::make_unique<AtomicState>(options_.root, "game-keys.state");
+      key_settings_ = std::make_unique<AtomicState>(options_.settings_root, "game-keys.state");
       if (key_settings_->bytes()) bindings_ = gbrowser::characters::Decode(*key_settings_->bytes());
     } catch (...) {
       key_settings_.reset();
       bindings_ = gbrowser::characters::Defaults();
     }
     try {
-      skill_settings_ = std::make_unique<AtomicState>(options_.root, "skill-overlay.state");
+      skill_settings_ = std::make_unique<AtomicState>(options_.settings_root, "skill-overlay.state");
       if (skill_settings_->bytes())
         skill_enabled_ = starryfish::browser::DecodeSkillOverlay(*skill_settings_->bytes()).value();
     } catch (...) {
@@ -508,6 +517,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     catch(...) {capture_server_=nullptr;}
   }
   ~Shell() override {
+    if (model_) model_->Stop();
     capture_server_.reset();
     if(login_probe_)login_probe_->Cancel();if(login_client_)login_client_->Invalidate();
 #ifdef STARRYFISH_SHELL_SMOKE
@@ -911,6 +921,17 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     add_overlay_=window_->AddOverlayView(add_,CEF_DOCKING_MODE_CUSTOM,true);
     ConfigureLayout(); InstallMenu(hide_loading_,cache_enabled_,hide_moba_,hide_secondary_menu_); ApplyTheme();
     window_->Show();PaintNativeFrame();CaptureTick();
+    if (!options_.smoke) {
+      try {
+        update_setting_ = std::make_unique<AtomicState>(options_.root, "preview-update.state");
+        if (const auto& value = update_setting_->bytes(); value) {
+          if (*value != "AUTO\n" && *value != "MANUAL\n") throw StorageFailure();
+          auto_preview_ = *value == "AUTO\n";
+        }
+      } catch (...) { update_setting_.reset(); }
+      UpdatePreviewMenu();
+      if (auto_preview_ && !InstalledPreview().empty()) CheckPreviewUpdate(true);
+    }
     if (skill_enabled_) ApplyCooldown();
     CefWindow::CreateTopLevelWindow(new TabWindow(this,0,tabs_.at(0).view));
     if (options_.smoke) {
@@ -1394,6 +1415,8 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
           pending_scripts_.reset();
         }
         if(helper_restart_)restart_requested=true;
+        if (!exit_code && !restart_requested && !cleanup_on_close_ && cleanup_remnant_.empty())
+          requested_update = std::move(pending_update_);
         if(cleanup_on_close_){cleanup_requested=true;restart_requested=false;}
         if(!cleanup_remnant_.empty()){cleanup_remnant_requested=cleanup_remnant_;cleanup_cancellation_requested=cleanup_cancellation_;restart_requested=false;}
       } catch (...) { exit_code = 2; }
@@ -1465,7 +1488,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     controls_[Back]->SetEnabled(tab->browser && (history || tab->browser->CanGoBack()));
     controls_[Forward]->SetEnabled(tab->browser && (history || tab->browser->CanGoForward()));
   }
-  void CancelClose() { pending_scripts_.reset(); const bool was_closing=closing_;cleanup_remnant_.clear();cleanup_cancellation_=false;cleanup_on_close_=false;closing_ = false; middle_pressed_=0; switch_profile_.clear();helper_restart_=false; for (auto& [id, tab] : tabs_) {tab.closing = false;UpdateCacheView(tab);} if(was_closing && proxy_)proxy_->DocumentReady();UpdateCacheNetwork(); }
+  void CancelClose() { pending_update_.reset(); pending_scripts_.reset(); const bool was_closing=closing_;cleanup_remnant_.clear();cleanup_cancellation_=false;cleanup_on_close_=false;closing_ = false; middle_pressed_=0; switch_profile_.clear();helper_restart_=false; for (auto& [id, tab] : tabs_) {tab.closing = false;UpdateCacheView(tab);} if(was_closing && proxy_)proxy_->DocumentReady();UpdateCacheNetwork(); }
   void CloseTabId(int id) {
 #ifdef STARRYFISH_SHELL_SMOKE
     std::cout<<"SHELL diagnostic_close_tab="<<id<<std::endl;
@@ -1475,6 +1498,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     if(tab.button && !tab.fixed && !tab.closing) { tab.closing=true;UpdateCacheView(tab); if(tab.browser) tab.browser->GetHost()->CloseBrowser(false); }
   }
   void CloseAll(bool force) {
+    StopModel();
     game_keys_.Cancel();
     if(helper_installing_){helper_close_requested_=true;helper_force_close_|=force;return;}
 #ifdef STARRYFISH_SHELL_SMOKE
@@ -1543,6 +1567,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     switch (command) {
       case PageScripts: if (!helper_installing_) EditPageScripts(); break;
       case GameShortcuts: EditGameKeys(); break;
+      case ModelControl: ToggleModel(); break;
       case CacheToggle: ToggleCache();break;
       case CacheInfo: {
         if(!cache_) {Alert(@"静态缓存不可用，浏览器仍可从网络加载资源。");break;}
@@ -1583,6 +1608,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
       case Address: address_->RequestFocus(); address_->SelectAll(false); break;
       case NewTab: AddTab(options_.home, false); break;
       case Releases: CheckPreviewUpdate(); break;
+      case AutoPreview: ToggleAutoPreview(); break;
       case CloseTab: CloseTabId(selected_); break;
       case NextTab: case PreviousTab: {
         std::vector<int> ids; for (auto& [id,t] : tabs_) if(t.button && !t.closing) ids.push_back(id);
@@ -1644,6 +1670,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
       }
       case Quit: CloseAll(false); break;
       case ProxySettings: AddTab(proxy_url_, false, true); break;
+      case ExportSettings: case ImportSettings: MigrateProfile(command == ImportSettings); break;
       case Profiles: ManageProfiles(); break;
       case InstallHelpers: InstallLocalHelpers();break;
       case DownloadHelpers: InstallLatestHelpers(false);break;
@@ -1737,6 +1764,7 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     const auto found=tabs_.find(id);return popup || found==tabs_.end()?nullptr:found->second.cache_view;
   }
   void Navigation(int id) {
+    if (model_ && (id == 1 || id == helpers_[0].id)) StopModel();
     CancelGameKeys(id);
     if(id==login_intent_.tab){CancelLoginProbe();if(login_client_)login_client_->SourceNavigation();}
     if(id==0 && zoom_document_)zoom_document_->Navigation();
@@ -2919,6 +2947,93 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     try { settings_.Save("SF-MAC-WINDOW-1\n"+std::to_string(width_)+" "+std::to_string(height_)+" "+(dark_?"1":"0")+" "+(alternate_?"1":"0")+"\n"); }
     catch (...) { if(options_.smoke) exit_code=2; else Alert(@"设置保存失败，已有资料已保留。请重新启动后检查。"); }
   }
+  bool ModelReady() const {
+    if (options_.smoke || !window_ || closing_ || login_client_ || helper_installing_ ||
+        selected_ != 1 || dual_ || !helpers_[0].visible || helpers_[0].floating ||
+        !WindowSource(0) || NSApp.modalWindow || !popups_.empty() ||
+        !primary_document_ready_ || primary_document_failed_) return false;
+    auto native = NativeWindow(window_);
+    return native && native.visible && !native.miniaturized && !native.attachedSheet &&
+        !(native.styleMask & NSWindowStyleMaskFullScreen);
+  }
+  void StopModel() {
+    if (!model_) return;
+    ++model_generation_;
+    model_->Stop();
+    model_ = nullptr;
+    FeatureMenuItem(ModelControl).state = NSControlStateValueOff;
+  }
+  void PollModel(uint64_t generation) {
+    if (!model_ || generation != model_generation_) return;
+    try {
+      auto held = model_;
+      if (!held->Poll()) { StopModel(); return; }
+      if (!model_ || generation != model_generation_) return;
+      if (!CefPostDelayedTask(TID_UI, base::BindOnce([](CefRefPtr<Shell> self, uint64_t token) {
+        self->PollModel(token);
+      }, CefRefPtr<Shell>(this), generation), 10)) StopModel();
+    } catch (...) { StopModel(); }
+  }
+  void ToggleModel() {
+    if (model_) { StopModel(); return; }
+    if (!ModelReady()) { Alert(@"请打开主游戏标签，切换为单游戏窗并停靠太郎面板，等待页面就绪。"); return; }
+    auto dialog = [[[NSAlert alloc] init] autorelease];
+    dialog.messageText = @"允许本机模型读取画面和操作主游戏窗？";
+    dialog.informativeText = @"开启期间，同一系统用户下的程序可以读取游戏与太郎画面，点击、长按或刷新主游戏。仅本次有效，切换页面或关闭开关后停止。";
+    [dialog addButtonWithTitle:@"仅本次允许"]; [dialog addButtonWithTitle:@"取消"];
+    if ([dialog runModal] != NSAlertFirstButtonReturn || !ModelReady()) return;
+    try {
+      const int helper = helpers_[0].id;
+      const auto game_epoch = tabs_.at(1).navigation_epoch;
+      const auto helper_epoch = tabs_.at(helper).navigation_epoch;
+      const auto generation = ++model_generation_;
+      model_ = new cef::ModelView(tabs_.at(1).browser, tabs_.at(helper).browser,
+          [this, generation, helper, game_epoch, helper_epoch] {
+        return generation == model_generation_ && ModelReady() && helpers_[0].id == helper &&
+               tabs_.at(1).navigation_epoch == game_epoch && tabs_.at(helper).navigation_epoch == helper_epoch;
+      });
+      if (!model_->Start()) throw StorageFailure();
+      FeatureMenuItem(ModelControl).state = NSControlStateValueOn;
+      PollModel(generation);
+    } catch (...) { StopModel(); Alert(@"模型视口未能启动，已恢复普通模式。"); }
+  }
+  void MigrateProfile(bool importing) {
+    auto available = [this] {
+      return !closing_ && !options_.smoke && !helper_installing_ && !login_client_ &&
+             switch_profile_.empty() && proxy_ && !proxy_->busy();
+    };
+    if (!available()) { Alert(@"请在资料启动和当前操作完成后重试。"); return; }
+    try {
+      if (!importing && (!key_settings_ || !skill_settings_ || !options_.scripts.state))
+        throw StorageFailure();
+      ProfileSettings state;
+      state.window.width = width_; state.window.height = height_;
+      state.panes.moba_visible = !hide_moba_; state.panes.dual = dual_;
+      state.panes.tarou = helpers_[0].visible; state.panes.tarou_detached = helpers_[0].floating;
+      state.panes.tarou_width = helpers_[0].width; state.panes.game_width = game_width_;
+      state.panes.arcarum = helpers_[1].visible; state.arcarum_floating = helpers_[1].floating;
+      state.arcarum_width = helpers_[1].width;
+      state.panes.secondary_menu_hidden = hide_secondary_menu_;
+      state.panes.secondary_menu_width = secondary_menu_width_;
+      state.dark = dark_; state.alternate = alternate_; state.hide_loading = hide_loading_;
+      state.cache = cache_enabled_; state.skill = skill_enabled_; state.scripts = options_.scripts.enabled;
+      state.keys = bindings_; state.proxy = proxy_->preference();
+      auto result = TransferDialog(*options_.profiles, state, importing, available);
+      if (!result.completed || closing_) return;
+      if (!importing) { Alert(@"加密资料已保存。请将迁移密码单独保管。"); return; }
+      auto dialog = [[[NSAlert alloc] init] autorelease];
+      dialog.messageText = @"新资料已通过校验";
+      dialog.informativeText = @"原资料已保留。可以立即重启切换，或稍后从资料管理中切换。新资料需重新登录。";
+      [dialog addButtonWithTitle:@"重启并切换"]; [dialog addButtonWithTitle:@"稍后"];
+      if ([dialog runModal] == NSAlertFirstButtonReturn && available()) {
+        switch_profile_ = result.created;
+        CloseAll(false);
+      }
+    } catch (...) {
+      Alert(importing ? @"导入未完成。请检查迁移密码、文件和新资料名称。原资料未改动。" :
+                        @"导出未完成。请检查设置、密码及保存位置，选择尚不存在的本地文件。");
+    }
+  }
   void ManageProfiles() {
     if(options_.smoke) return;
     NSAlert* alert = [[[NSAlert alloc] init] autorelease];
@@ -3031,42 +3146,105 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
     }
     PrepareHelpers(archives);
   }
-  void CheckPreviewUpdate() {
+  void UpdatePreviewMenu() {
+    NSMenu* app = [[NSApp.mainMenu itemAtIndex:0] submenu];
+    [app itemWithTag:AutoPreview].state = auto_preview_ ? NSControlStateValueOn : NSControlStateValueOff;
+  }
+  void ToggleAutoPreview() {
+    if (options_.smoke || closing_) return;
+    if (!update_setting_) { Alert(@"自动更新设置无法读取，原文件已保留。"); return; }
+    if (!auto_preview_) {
+      if (InstalledPreview().empty()) {
+        Alert(@"此开发构建没有预览发布日期。请从「检查版本更新」查看可下载的预览版。");
+        return;
+      }
+      auto prompt = [[[NSAlert alloc] init] autorelease];
+      prompt.messageText = @"启动时自动下载 macOS 预览版更新？";
+      prompt.informativeText = @"每次启动会向 GitHub 检查新版。仅下载官方 Apple Silicon 预览版，通过校验后再询问是否安装并重启。";
+      [prompt addButtonWithTitle:@"开启"]; [prompt addButtonWithTitle:@"取消"];
+      if ([prompt runModal] != NSAlertFirstButtonReturn || closing_) return;
+    }
+    try {
+      update_setting_->Save(auto_preview_ ? "MANUAL\n" : "AUTO\n");
+      auto_preview_ = !auto_preview_;
+      UpdatePreviewMenu();
+      if (auto_preview_) CheckPreviewUpdate(true);
+    } catch (...) { Alert(@"更新偏好保存失败，请重新启动后检查。"); }
+  }
+  void CheckPreviewUpdate(bool automatic = false) {
     if (options_.smoke || checking_preview_ || closing_ || helper_installing_) return;
     checking_preview_ = true;
-    if (window_) window_->SetTitle("StarryFish — 正在检查 macOS 预览版…");
-    // No CEF objects on the transfer queue. A normal quit need not wait for
-    // the read-only metadata request and no task is posted to a stopped CEF.
+    if (!automatic && window_) window_->SetTitle("StarryFish — 正在检查 macOS 预览版…");
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
       MacPreview latest;
       try { latest = LatestMacPreview(); } catch (...) {}
       dispatch_async(dispatch_get_main_queue(), ^{
-        if (active && active->checking_preview_) active->FinishPreviewCheck(latest);
+        if (active && active->checking_preview_) active->FinishPreviewCheck(latest,automatic);
       });
     });
   }
-  void FinishPreviewCheck(const MacPreview& latest) {
+  void FinishPreviewCheck(const MacPreview& latest, bool automatic) {
     checking_preview_ = false;
-    if (closing_ || !window_) return;
-    if (!helper_installing_) window_->SetTitle("StarryFish — 开发候选" + capture_label_);
-    NSString* date = [NSBundle.mainBundle objectForInfoDictionaryKey:@"StarryFishPreviewDate"];
-    const std::string installed = [date isKindOfClass:[NSString class]] ? date.UTF8String : "";
+    if (closing_ || !window_ || helper_installing_) return;
+    if (!automatic) window_->SetTitle("StarryFish — 开发候选" + capture_label_);
+    const auto installed = InstalledPreview();
+    const bool eligible = CanUpdate(latest);
+    if (automatic) {
+      if (auto_preview_ && eligible) DownloadUpdate(latest,true);
+      return;
+    }
     auto dialog = [[[NSAlert alloc] init] autorelease];
-    const auto version = starryfish::browser::ProductVersion();
     if (latest.stamp.empty()) {
       dialog.messageText = @"未能核实最新的 macOS 预览版";
       dialog.informativeText = @"可以稍后重试，或前往 GitHub 查看发布记录。";
     } else {
       dialog.messageText = installed.empty() ? @"可下载的 macOS 预览版" :
           latest.stamp > installed ? @"发现新版 macOS 预览版" : @"没有更新的 macOS 预览版";
-      dialog.informativeText = [NSString stringWithFormat:
-          @"当前版本 %s（%s）\n最新预览 %s · Apple Silicon\n\n请从发布页下载 ZIP 和 SHA256SUMS.txt，完成校验后退出应用再替换。",
-          version.c_str(), installed.empty() ? "开发构建" : installed.c_str(), latest.stamp.c_str()];
+      NSString* detail = eligible ? @"下载并校验完成后，您可以选择是否安装。" :
+          installed.empty() ? @"开发构建只能查看发布页。" :
+          latest.stamp > installed ? @"当前安装位置或包校验信息不满足自动更新条件，请查看发布页。" : @"";
+      dialog.informativeText = [NSString stringWithFormat:@"当前版本 %s（%s）\n最新预览 %s · Apple Silicon\n%@",
+          browser::ProductVersion().c_str(), installed.empty() ? "开发构建" : installed.c_str(), latest.stamp.c_str(),detail];
     }
+    if (eligible) [dialog addButtonWithTitle:@"下载更新"];
     [dialog addButtonWithTitle:@"查看发布页"];
     [dialog addButtonWithTitle:@"关闭"];
-    const std::string page = latest.page.empty() ? starryfish::browser::kReleasesUrl : latest.page;
-    if ([dialog runModal] == NSAlertFirstButtonReturn && !closing_ && Allowed(page, false, false)) AddTab(page, false);
+    const auto choice = [dialog runModal];
+    if (closing_) return;
+    if (eligible && choice == NSAlertFirstButtonReturn) { DownloadUpdate(latest,false); return; }
+    const std::string page = latest.page.empty() ? browser::kReleasesUrl : latest.page;
+    if (choice == (eligible ? NSAlertSecondButtonReturn : NSAlertFirstButtonReturn) &&
+        Allowed(page, false, false)) AddTab(page, false);
+  }
+  void DownloadUpdate(MacPreview preview, bool automatic) {
+    if (checking_preview_ || closing_ || helper_installing_ || !window_) return;
+    checking_preview_ = true;
+    window_->SetTitle("StarryFish — 正在下载并校验 macOS 更新…");
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
+      std::shared_ptr<PreparedUpdate> update;
+      try { update = PrepareUpdate(preview); } catch (...) {}
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (active && active->checking_preview_) active->FinishedDownload(update,automatic);
+      });
+    });
+  }
+  void FinishedDownload(std::shared_ptr<PreparedUpdate> update, bool automatic) {
+    checking_preview_ = false;
+    if (closing_ || !window_ || helper_installing_) return;
+    window_->SetTitle("StarryFish — 开发候选" + capture_label_);
+    if (automatic && (!auto_preview_ || login_client_ || model_ || NSApp.modalWindow)) return;
+    if (!update) {
+      Alert(@"下载或校验未通过，当前版本已保留。请稍后重试或查看 GitHub 发布页。");
+      return;
+    }
+    auto dialog = [[[NSAlert alloc] init] autorelease];
+    dialog.messageText = @"更新已通过校验，是否安装并重新打开？";
+    dialog.informativeText = @"窗口正常关闭后才会替换应用。旧版将保留在同一目录的 StarryFish Backup 文件夹内。取消关闭会同时取消安装。";
+    [dialog addButtonWithTitle:@"安装并重启"]; [dialog addButtonWithTitle:@"取消"];
+    if ([dialog runModal] == NSAlertFirstButtonReturn && !closing_ && !helper_installing_) {
+      pending_update_ = std::move(update);
+      CloseAll(false);
+    }
   }
   void InstallLatestHelpers(bool tarou_only) {
     if (options_.smoke || helper_installing_) return;
@@ -3793,6 +3971,8 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
   int smoke_old_secondary_=0;
   int controller_load_attempts_=0;
   bool controller_crashed_=false;
+  CefRefPtr<cef::ModelView> model_;
+  uint64_t model_generation_ = 0;
   int selected_=0,next_id_=0,width_=1200,height_=800,middle_pressed_=0;
   bool hide_moba_=false,hide_secondary_menu_=true;int secondary_menu_width_=0;
   bool dark_=false,alternate_=false,closing_=false,main_started_=false,positioning_icons_=false;
@@ -3805,7 +3985,9 @@ class Shell : public CefWindowDelegate, public CefButtonDelegate, public CefText
   bool cleanup_stayed_=false,cleanup_proxy_seeded_=false;
   int cleanup_proxy_id_=0,cleanup_primary_id_=0,cleanup_unload_id_=1;uint64_t cleanup_proxy_reloads_=0;std::optional<std::string> cleanup_proxy_record_;
 #endif
-  bool checking_preview_ = false;
+  std::unique_ptr<AtomicState> update_setting_;
+  std::shared_ptr<PreparedUpdate> pending_update_;
+  bool checking_preview_ = false, auto_preview_ = false;
   bool helper_installing_=false,helper_close_requested_=false,helper_force_close_=false,helper_restart_=false;
   bool helper_storage_failed_=false;
   IMPLEMENT_REFCOUNTING(Shell);
@@ -4001,6 +4183,7 @@ CefRefPtr<CefApp> MakeShell(ShellOptions options) { return new ShellApp(std::mov
 void CloseShell() { if(active) active->CloseAll(false); }
 bool ShellNativeEvent(void* event) { return active && active->NativeEvent((__bridge NSEvent*)event); }
 bool ShellRestartRequested() { return restart_requested; }
+std::shared_ptr<PreparedUpdate> TakeShellUpdate() { return std::move(requested_update); }
 bool ShellCleanupRequested() { return cleanup_requested; }
 bool ShellCleanupCancellationRequested() { return cleanup_cancellation_requested; }
 std::filesystem::path ShellCleanupRemnant() { return cleanup_remnant_requested; }

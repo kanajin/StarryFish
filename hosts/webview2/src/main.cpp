@@ -3098,7 +3098,7 @@ class Host {
       return 1;
     }
     if (command == 2) return SUCCEEDED(views_[0].core->Reload());
-    if (command < 3 || command > 2003) return 0;
+    if (command < 3 || command > 3 + starryfish::model::MaxHoldMs) return 0;
     double x = 0, y = 0;
     if (!model::GamePoint({LOWORD(bits),HIWORD(bits)},x,y)) return 0;
     model_gesture_epoch_ = epoch;
