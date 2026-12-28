@@ -1,6 +1,6 @@
 // Fixed original Options + ChromeStorage; in-memory API/event fixture only.
 // No browser, network, user storage or modifications to the extension package.
-module.exports = async function originalStorageSamples() {
+module.exports = async function originalStorageSamples(checkLegacyInterval) {
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
@@ -73,6 +73,16 @@ Object.assign(areaData, JSON.parse(JSON.stringify(config)));
 const options = new OmegaTarget.Options(new OmegaTargetChromium.Storage('local'), new OmegaTarget.Storage(),
   { method() {}, error(e) { throw e; } }, null, {});
 options.applyProfile = () => OmegaTarget.Promise.resolve();
+const alarms = [];
+if (checkLegacyInterval) {
+  areaData['-downloadInterval'] = 0;
+  areaData['-startupProfileName'] = 'direct';
+  chrome.alarms = {
+    create(name, spec) { alarms.push(['create', name, spec.periodInMinutes]); },
+    clear(name) { alarms.push(['clear', name]); }
+  };
+  options.schedule = OmegaTargetChromium.Options.prototype.schedule;
+}
 
   // A service worker has already initialized Options before the native
   // initialization message can call reset(). Deliver its first-run writes.
@@ -80,6 +90,7 @@ options.applyProfile = () => OmegaTarget.Promise.resolve();
   for (const event of pendingEvents.splice(0))
     for (const listener of listeners) listener(event.changes, event.areaName);
   await new Promise(resolve => setImmediate(resolve));
+  if (checkLegacyInterval) return checkLegacyInterval(options, areaData, alarms, pendingEvents, listeners);
   const initialOptionsKeys = Object.keys(options.getAll()).length;
   const initialStoredKeys = Object.keys(areaData).length;
   await options.reset(JSON.parse(JSON.stringify(config)));

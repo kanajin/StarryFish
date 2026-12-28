@@ -14,7 +14,7 @@ Windows 和 macOS 预览版提供模型后台控制。Windows 在「菜单 → �
 
 开发 Windows、Linux 和 macOS 共同功能时，请从[三端共享开发与验证](hosts/common/README.md)开始。三个宿主共用版本和核心代码，各平台的可用功能与发布状态见下方说明。
 
-**[macOS 0.1.15 预览版（Apple Silicon）](https://github.com/kanajin/StarryFish/releases/tag/macos-preview-20261226.03)** 支持加密资料迁移、模型后台控制和预览版更新。20261226.03 将已核验的太郎 3.7.1 调试提示移到面板标题。校验和构建方法见 [macOS 预览说明](hosts/macos/PREVIEW.md)。
+**[macOS 0.1.16 预览版（Apple Silicon）](https://github.com/kanajin/StarryFish/releases/tag/macos-preview-20261228)** 与 Windows 同步修复了 ZeroOmega 规则频繁下载的问题。升级、校验和构建方法见 [macOS 预览说明](hosts/macos/PREVIEW.md)。
 
 Fork 后的开发入口：[再开发交接](handover/README.md)。
 
@@ -28,7 +28,7 @@ Windows 版基于 Microsoft Edge WebView2，不自带完整 Chromium。将游戏
 
 ## Windows 版下载与安装
 
-当前正式版为 v0.1.15。使用 v0.1.13 或 v0.1.14 的用户可从三点菜单选择「获取更新」。使用 v0.1.12 或更早版本时，请先正常关闭浏览器，再运行一次新版安装器。另附 [WebView 快捷键 SDK 开发者预览](sdk/webview-hotkeys/README.md)，不含 Chrome/Iron 扩展。
+当前正式版为 v0.1.16。使用 v0.1.13 至 v0.1.15 的用户可从三点菜单选择「获取更新」。使用 v0.1.12 或更早版本时，请先正常关闭浏览器，再运行一次新版安装器。另附 [WebView 快捷键 SDK 开发者预览](sdk/webview-hotkeys/README.md)，不含 Chrome/Iron 扩展。
 
 在 [Releases](https://github.com/kanajin/StarryFish/releases/latest) 下载 **StarryFish-版本-windows-x64-setup.exe**，直接运行单个安装器，无需解压。
 

@@ -1701,6 +1701,10 @@ class Host {
   void RestoreSavedProxy() {
     if (restore_started_ || mode_ == RunMode::Offline || closing_ || failed_) return;
     restore_started_ = true;
+    // Existing profiles may have no saved choice. Keep migration independent
+    // of the read-only restore probe and of any explicit profile selection.
+    const auto migrate = std::string("void ") + kProxyIntervalMigration + "(\"" + pages_[0]->url() + "\");";
+    views_[2].core->ExecuteScript(Utf8ToWide(migrate).c_str(), nullptr);
     const auto& saved = proxy_preference_->state();
     // Existing profiles without a host record may already be correctly set.
     // Adopt only fresh matching readback, never silently choose on a mismatch.

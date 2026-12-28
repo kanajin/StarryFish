@@ -8,6 +8,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../src/proxy_initialization.js'), 'utf8');
 const url = 'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/options.html';
 const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../src/proxy_presets.config'), 'utf8'));
+const migration = fs.readFileSync(path.join(__dirname, '../src/proxy_interval_migration.js'), 'utf8');
 const clone = x => JSON.parse(JSON.stringify(x));
 const cachedPac = 'function FindProxyForURL(url, host) { /* 本地 */ return "PROXY 127.0.0.1:8123"; }\n';
 const originalPac = require('../../hosts/webview2/.deps/zeroomega/js/omega_pac.min.js');
@@ -253,7 +254,58 @@ async function run(mode, action = 'initialize', readOnly = false) {
   assert.equal(events.filter(x => x === (action === 'initialize' ? 'reset' : 'applyProfile')).length, mutated ? 1 : 0);
   return events;
 }
+async function testIntervalMigration() {
+  const key = '-downloadInterval';
+  assert.equal(config[key], -1);
+  const runMigration = (sendMessage, href = url + '#!/ui') => {
+    const window = {};
+    window.top = window;
+    const location = {href};
+    const runtime = {id: 'a'.repeat(32), sendMessage: (request, reply) => sendMessage(clone(request), reply, location)};
+    return vm.runInNewContext(migration + '(' + JSON.stringify(url) + ')',
+      {window, location, chrome: {runtime}, setTimeout, clearTimeout});
+  };
+  await require('./proxy_storage_fixture.cjs')(async (options, storage, alarms, events, listeners) => {
+    const before = clone(storage);
+    assert.equal(before[key], 0);
+    assert.deepEqual(alarms.at(-1), ['create', 'omega.updateProfile', 0]);
+    const requests = [];
+    const send = ({method, args}, reply) => {
+      requests.push({method, args});
+      Promise.resolve(options[method](...args)).then(result => reply({result: clone(result)}));
+    };
+    const first = events.length;
+    assert.equal(await runMigration(send), true);
+    assert.deepEqual(clone(storage), {...before, [key]: -1});
+    assert.deepEqual(events.slice(first).map(event => Object.keys(event.changes)), [[key]]);
+    for (const event of events.slice(first))
+      for (const listener of listeners) listener(event.changes, event.areaName);
+    assert.equal(await runMigration(send), false);
+    assert.deepEqual(requests.map(r => r.method), ['getAll', 'patch', 'getAll', 'getAll']);
+    assert.deepEqual(requests[1].args, [{[key]: [0, -1]}]);
+    assert.deepEqual(alarms.at(-1), ['clear', 'omega.updateProfile']);
+  });
+  for (const interval of [-1, 15, 1440, '0', null, undefined]) {
+    const methods = [];
+    assert.equal(await runMigration(({method}, reply) => {
+      methods.push(method);
+      reply({result: interval === undefined ? {} : {[key]: interval}});
+    }), false);
+    assert.deepEqual(methods, ['getAll']);
+  }
+  for (const mode of ['wrong-page', 'navigate', 'error', 'lost-patch']) {
+    const methods = [];
+    assert.equal(await runMigration(({method}, reply, location) => {
+      methods.push(method);
+      if (mode === 'navigate') location.href = 'https://example.invalid/';
+      reply(mode === 'error' || method === 'patch' ? {error: {}} : {result: {[key]: 0}});
+    }, mode === 'wrong-page' ? 'https://example.invalid/' : undefined), false);
+    assert.deepEqual(methods, mode === 'wrong-page' ? [] : mode === 'lost-patch' ? ['getAll', 'patch'] : ['getAll']);
+  }
+  console.log('PASS: ZeroOmega interval migration, one-key persistence and alarm cancellation');
+}
 (async () => {
+  await testIntervalMigration();
   originalStorageReadbacks = await require('./proxy_storage_fixture.cjs')();
   assert.ok(originalStorageReadbacks.some(sample => Object.keys(sample).length < Object.keys(config).length),
     'original delayed clear event did not reproduce the partial readback');

@@ -167,6 +167,7 @@ void ProxyController::OnDevToolsMethodResult(CefRefPtr<CefBrowser>,int id,bool s
         Start(ProxyAction::Initialize,false,{},false);
       } else if(!restore_started_) {
         restore_started_=true;
+        try {Call(Kind::Script,std::string("void ")+kProxyIntervalMigration+"("+Quote(url_)+");");} catch(...) {}
         const auto saved=preference_.state();if(saved.choice) Start(*saved.choice,true,saved.custom_name,false);
       }
       Notify(Event::Changed);return;

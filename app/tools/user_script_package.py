@@ -18,6 +18,7 @@ ASSET_HASHES = {
 # these as extensions in the Linux baseline, where extensions are disabled.
 PAGE_SCRIPTS = {
     'kProxyScript': 'proxy_initialization.js',
+    'kProxyIntervalMigration': 'proxy_interval_migration.js',
     'kProxyBridge': 'proxy_bridge.js',
     'kProxyProfilesScript': 'proxy_profiles.js',
     'kProxyMenuScript': 'proxy_menu.js',
